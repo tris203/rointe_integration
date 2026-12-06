@@ -9,7 +9,11 @@ import voluptuous as vol
 
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
 
 from .const import DOMAIN
 from .coordinator import RointeDataUpdateCoordinator
@@ -50,6 +54,29 @@ SERVICE_SET_SCHEDULE_SCHEMA = vol.Schema(
 )
 
 
+def _resolve_targets(hass: HomeAssistant, entity_ids: list[str]):
+    """Yield (coordinator, device) for each targeted Rointe entity."""
+    entity_registry = er.async_get(hass)
+    device_registry = dr.async_get(hass)
+    for entity_id in entity_ids:
+        entry = entity_registry.async_get(entity_id)
+        if not entry or entry.platform != DOMAIN or not entry.device_id:
+            _LOGGER.warning("%s is not a Rointe entity", entity_id)
+            continue
+        device_entry = device_registry.async_get(entry.device_id)
+        coordinator = hass.data.get(DOMAIN, {}).get(entry.config_entry_id)
+        if device_entry is None or not isinstance(
+            coordinator, RointeDataUpdateCoordinator
+        ):
+            continue
+        for domain, rointe_id in device_entry.identifiers:
+            if domain == DOMAIN and (
+                device := coordinator.device_manager.rointe_devices.get(rointe_id)
+            ):
+                yield coordinator, device
+                break
+
+
 async def async_setup_services(hass: HomeAssistant) -> None:
     """Set up services for Rointe integration."""
 
@@ -59,134 +86,58 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         duration = call.data[ATTR_DURATION]
         temperature = call.data.get(ATTR_TEMPERATURE)
 
-        entity_registry = er.async_get(hass)
+        for coordinator, device in _resolve_targets(hass, entity_ids):
+            _LOGGER.info(
+                "Activating boost for %s: %d minutes, temp=%s",
+                device.name,
+                duration,
+                temperature,
+            )
 
-        for entity_id in entity_ids:
-            entry = entity_registry.async_get(entity_id)
-            if not entry:
-                _LOGGER.warning("Entity %s not found", entity_id)
-                continue
+            # Convert minutes to seconds
+            duration_seconds = duration * 60
 
-            # Find the coordinator for this device
-            for coordinator in hass.data.get(DOMAIN, {}).values():
-                if not isinstance(coordinator, RointeDataUpdateCoordinator):
-                    continue
+            await hass.async_add_executor_job(
+                _activate_boost,
+                coordinator.rointe_api,
+                device,
+                duration_seconds,
+                temperature,
+            )
 
-                # Extract device_id from entity unique_id
-                # Format is typically "rointe-{device_id}-climate" or similar
-                device_id = None
-                for did, device in coordinator.devices.items():
-                    if f"rointe-{did}" in (entry.unique_id or ""):
-                        device_id = did
-                        break
-
-                if device_id is None:
-                    continue
-
-                device = coordinator.devices.get(device_id)
-                if device is None:
-                    continue
-
-                _LOGGER.info(
-                    "Activating boost for %s: %d minutes, temp=%s",
-                    device.name,
-                    duration,
-                    temperature,
-                )
-
-                # Convert minutes to seconds
-                duration_seconds = duration * 60
-
-                await hass.async_add_executor_job(
-                    _activate_boost,
-                    coordinator.rointe_api,
-                    device,
-                    duration_seconds,
-                    temperature,
-                )
-
-                await coordinator.async_request_refresh()
-                break
+            await coordinator.async_request_refresh()
 
     async def async_deactivate_boost(call: ServiceCall) -> None:
         """Deactivate boost mode."""
         entity_ids = call.data[ATTR_ENTITY_ID]
 
-        entity_registry = er.async_get(hass)
+        for coordinator, device in _resolve_targets(hass, entity_ids):
+            _LOGGER.info("Deactivating boost for %s", device.name)
 
-        for entity_id in entity_ids:
-            entry = entity_registry.async_get(entity_id)
-            if not entry:
-                continue
+            await hass.async_add_executor_job(
+                _deactivate_boost,
+                coordinator.rointe_api,
+                device,
+            )
 
-            for coordinator in hass.data.get(DOMAIN, {}).values():
-                if not isinstance(coordinator, RointeDataUpdateCoordinator):
-                    continue
-
-                device_id = None
-                for did, device in coordinator.devices.items():
-                    if f"rointe-{did}" in (entry.unique_id or ""):
-                        device_id = did
-                        break
-
-                if device_id is None:
-                    continue
-
-                device = coordinator.devices.get(device_id)
-                if device is None:
-                    continue
-
-                _LOGGER.info("Deactivating boost for %s", device.name)
-
-                await hass.async_add_executor_job(
-                    _deactivate_boost,
-                    coordinator.rointe_api,
-                    device,
-                )
-
-                await coordinator.async_request_refresh()
-                break
+            await coordinator.async_request_refresh()
 
     async def async_set_schedule(call: ServiceCall) -> None:
         """Set the schedule."""
         entity_ids = call.data[ATTR_ENTITY_ID]
         schedule = call.data[ATTR_SCHEDULE]
 
-        entity_registry = er.async_get(hass)
+        for coordinator, device in _resolve_targets(hass, entity_ids):
+            _LOGGER.info("Setting schedule for %s", device.name)
 
-        for entity_id in entity_ids:
-            entry = entity_registry.async_get(entity_id)
-            if not entry:
-                continue
+            await hass.async_add_executor_job(
+                _set_schedule,
+                coordinator.rointe_api,
+                device,
+                schedule,
+            )
 
-            for coordinator in hass.data.get(DOMAIN, {}).values():
-                if not isinstance(coordinator, RointeDataUpdateCoordinator):
-                    continue
-
-                device_id = None
-                for did, device in coordinator.devices.items():
-                    if f"rointe-{did}" in (entry.unique_id or ""):
-                        device_id = did
-                        break
-
-                if device_id is None:
-                    continue
-
-                device = coordinator.devices.get(device_id)
-                if device is None:
-                    continue
-
-                _LOGGER.info("Setting schedule for %s", device.name)
-
-                await hass.async_add_executor_job(
-                    _set_schedule,
-                    coordinator.rointe_api,
-                    device,
-                    schedule,
-                )
-
-                await coordinator.async_request_refresh()
-                break
+            await coordinator.async_request_refresh()
 
     hass.services.async_register(
         DOMAIN,

@@ -7,6 +7,7 @@ from .rointesdk.rointe_api import ApiResponse, RointeAPI
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import (
     API_TYPE_AUTO,
@@ -60,7 +61,34 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await async_setup_services(hass)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    _async_remove_stale_entities(hass, entry, rointe_coordinator)
     return True
+
+
+def _async_remove_stale_entities(
+    hass: HomeAssistant, entry: ConfigEntry, coordinator: RointeDataUpdateCoordinator
+) -> None:
+    """Remove entities this version no longer provides for a reporting device.
+
+    Entities of devices missing from this refresh are kept, so a cloud outage
+    at startup cannot delete them.
+    """
+    entity_registry = er.async_get(hass)
+    device_registry = dr.async_get(hass)
+    for entity_entry in er.async_entries_for_config_entry(
+        entity_registry, entry.entry_id
+    ):
+        if entity_entry.disabled_by or not entity_entry.device_id:
+            continue
+        state = hass.states.get(entity_entry.entity_id)
+        if state is None or not state.attributes.get("restored"):
+            continue
+        device_entry = device_registry.async_get(entity_entry.device_id)
+        if device_entry and any(
+            domain == DOMAIN and rointe_id in coordinator.device_manager.rointe_devices
+            for domain, rointe_id in device_entry.identifiers
+        ):
+            entity_registry.async_remove(entity_entry.entity_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

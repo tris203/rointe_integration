@@ -41,52 +41,27 @@ class RointeSensorEntityDescription(
     """Define an object to describe Rointe sensor entities."""
 
     available_fn: Callable[[RointeDevice], bool] = lambda _: True
+    # Whether to create the entity at all. Defaults to available_fn so
+    # model-specific readings are skipped on devices that never report them.
+    supported_fn: Callable[[RointeDevice], bool] | None = None
     attributes_fn: Callable[[RointeDevice], dict[str, Any]] | None = None
 
 
 def _get_heating_status(device: RointeDevice) -> str:
-    """Get human-readable heating status."""
-    # Cross-check with temperature to avoid stale status_warming
-    target = device.get_effective_target_temperature()
-    if device.temp_probe >= target:
-        return "idle"
-    if device.status_warming == 2:
-        return "heating"
-    elif device.status_warming == 1:
-        return "maintaining"
-    else:
-        return "idle"
+    """Map the device-reported status_warming to a readable state."""
+    if not device.power:
+        return "off"
+    return {2: "heating", 1: "maintaining"}.get(device.status_warming, "idle")
 
 
 def _get_effective_power(device: RointeDevice) -> float:
-    """Get effective power usage, accounting for stale Firebase data.
+    """Estimate power from the device-reported heating state.
 
-    Mirrors RointeClimate.hvac_action: status_warming can be stale (stuck
-    reporting off/maintaining while the device is actually actively heating),
-    so "should be heating" is derived from power + temperature differential
-    rather than trusted device state. Once that derivation says heating,
-    status_warming is only used to detect the lower-power "maintaining"
-    state, never to zero the result back out.
+    This is the rated power while the element is on, not a measurement.
     """
-    # If device is off or target temp reached, power is 0
-    if not device.power:
-        return 0
-
-    target = device.get_effective_target_temperature()
-    # If current temp >= target, not heating (regardless of stale status_warming)
-    if device.temp_probe >= target:
-        return 0
-
-    # Check energy_data first
     if device.energy_data and device.energy_data.effective_power > 0:
         return device.energy_data.effective_power
-
-    # We've independently determined the device should be actively heating -
-    # status_warming only refines this to the lower "maintaining" power.
-    if device.status_warming == 1:
-        return device.nominal_effective_power * 0.5
-
-    return device.nominal_effective_power
+    return device.nominal_effective_power if device.heating else 0
 
 
 def _get_schedule_status(device: RointeDevice) -> str:
@@ -123,6 +98,8 @@ SENSOR_DESCRIPTIONS = [
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda radiator: radiator.temp_surface if radiator.temp_surface > 0 else None,
         last_reset_fn=lambda radiator: None,
+        # v2 firmware reports a fixed 21 °C placeholder.
+        supported_fn=lambda radiator: radiator.product_version != "v2",
     ),
     # Floor temperature (if floor probe available)
     RointeSensorEntityDescription(
@@ -133,9 +110,11 @@ SENSOR_DESCRIPTIONS = [
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda radiator: radiator.temp_floor if radiator.has_floor_probe else None,
+        value_fn=lambda radiator: radiator.temp_floor,
         last_reset_fn=lambda radiator: None,
-        available_fn=lambda radiator: radiator.has_floor_probe,
+        # Thermostats always carry a floor probe; radiators report a placeholder.
+        supported_fn=lambda radiator: radiator.has_floor_probe
+        or radiator.type == "therm",
     ),
     # Target temperature
     RointeSensorEntityDescription(
@@ -169,6 +148,7 @@ SENSOR_DESCRIPTIONS = [
         native_unit_of_measurement=UnitOfPower.WATT,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         value_fn=lambda radiator: _get_effective_power(radiator),
         last_reset_fn=lambda radiator: None,
     ),
@@ -203,6 +183,7 @@ SENSOR_DESCRIPTIONS = [
         value_fn=lambda radiator: _get_schedule_status(radiator),
         last_reset_fn=lambda radiator: None,
         available_fn=lambda radiator: radiator.mode == "auto",
+        supported_fn=lambda radiator: True,
     ),
     # WiFi signal strength
     RointeSensorEntityDescription(
@@ -226,7 +207,7 @@ SENSOR_DESCRIPTIONS = [
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda radiator: radiator.boost_countdown if radiator.boost_active else 0,
         last_reset_fn=lambda radiator: None,
-        available_fn=lambda radiator: radiator.boost_active,
+        supported_fn=lambda radiator: "boost_active" in radiator.raw_data,
     ),
     # Timer countdown
     RointeSensorEntityDescription(
@@ -238,6 +219,7 @@ SENSOR_DESCRIPTIONS = [
         value_fn=lambda radiator: radiator.timer_time if radiator.timer_mode else 0,
         last_reset_fn=lambda radiator: None,
         available_fn=lambda radiator: radiator.timer_mode,
+        supported_fn=lambda radiator: "timer_mode" in radiator.raw_data,
     ),
     # Charge percentage (storage heaters)
     RointeSensorEntityDescription(
@@ -256,6 +238,8 @@ SENSOR_DESCRIPTIONS = [
         name="Firmware Version",
         icon="mdi:chip",
         entity_category=EntityCategory.DIAGNOSTIC,
+        # Already shown on the device page.
+        entity_registry_enabled_default=False,
         value_fn=lambda radiator: radiator.firmware_version,
         last_reset_fn=lambda radiator: None,
     ),

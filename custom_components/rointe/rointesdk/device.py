@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .utils import get_product_by_type_version
 
@@ -291,7 +292,8 @@ class RointeDevice:
         Returns C for Comfort, E for Eco, O for no-schedule.
         Handles both list format (legacy) and dict format (Nexa API).
         """
-        day_time = utils.now()
+        # The device evaluates its schedule in its own configured zone.
+        day_time = utils.now(self.timezone)
         day_of_week = day_time.weekday()  # 0 is Monday
         hour_index = day_time.hour
 
@@ -353,6 +355,17 @@ class RointeDevice:
         return self.temp
 
     @property
+    def timezone(self) -> tzinfo | None:
+        """Return the zone the device runs its schedule in, if it reports one."""
+        zone = self.raw_data.get("utczone")
+        if not zone:
+            return None
+        try:
+            return ZoneInfo(zone)
+        except (ZoneInfoNotFoundError, ValueError):
+            return None
+
+    @property
     def heating_demand(self) -> bool:
         """Infer heat demand from power and the current setpoint."""
         return self.power and self.temp_probe < self.get_effective_target_temperature()
@@ -362,8 +375,10 @@ class RointeDevice:
         """Return True if the device is actively heating.
 
         Based on status_warming: 0=off, 1=maintaining, 2=active heating.
+        Hourly energy readings rise only while this reports 2, so it reflects
+        the heating element rather than a stale cloud value.
         """
-        return self.status_warming == 2
+        return self.power and self.status_warming == 2
 
     @property
     def target_temperature(self) -> float:

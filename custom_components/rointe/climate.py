@@ -131,7 +131,7 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
         if not self._radiator.power:
             return HVACAction.OFF
 
-        return HVACAction.HEATING if self._radiator.heating_demand else HVACAction.IDLE
+        return HVACAction.HEATING if self._radiator.heating else HVACAction.IDLE
 
     @property
     def preset_mode(self) -> str | None:

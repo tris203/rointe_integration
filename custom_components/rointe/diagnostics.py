@@ -22,6 +22,18 @@ from .rointesdk.device import RointeDevice
 
 TO_REDACT = {
     CONF_INSTALLATION,
+    "address",
+    "city",
+    "lat",
+    "latitude",
+    "lng",
+    "location",
+    "longitude",
+    "owner",
+    "phone",
+    "postcode",
+    "users",
+    "zip",
     CONF_PASSWORD,
     CONF_USERNAME,
     "email",
@@ -80,6 +92,9 @@ async def async_get_config_entry_diagnostics(
             {"data": dict(entry.data), "options": dict(entry.options)}, TO_REDACT
         ),
         "api": API_TYPE_NEXA if coordinator.rointe_api.use_nexa_ws else API_TYPE_ROINTE,
+        "installation": async_redact_data(
+            coordinator.rointe_api.nexa_installation or {}, TO_REDACT
+        ),
         # The manager retains the latest readings for existing and unavailable devices.
         "devices": {
             device_id: _device_diagnostics(device)

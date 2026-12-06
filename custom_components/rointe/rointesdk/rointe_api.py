@@ -74,6 +74,8 @@ class RointeAPI:
         # installation but no longer shared. Value is the monotonic time of
         # the denial; reads are skipped for NEXA_DENIED_RETRY_SECONDS.
         self._nexa_denied_paths: Dict[str, float] = {}
+        # Latest Nexa installation payload (rooms/zones), kept for diagnostics.
+        self.nexa_installation: Optional[Dict[str, Any]] = None
         self._nexa_zone_device_map: Dict[str, List[str]] = {}  # zone_id -> [device_serials]
         # (token_name, header_name) combo that last worked against the Nexa
         # installations endpoints; see _nexa_authenticated_get.
@@ -1254,6 +1256,7 @@ class RointeAPI:
 
         # Cache zone-device mappings for energy attribution
         self._build_zone_device_map(installation)
+        self.nexa_installation = installation
 
         return ApiResponse(True, installation, None)
 

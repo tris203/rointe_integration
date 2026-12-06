@@ -96,6 +96,8 @@ async def async_get_config_entry_diagnostics(
         "installation": async_redact_data(
             coordinator.rointe_api.nexa_installation or {}, TO_REDACT
         ),
+        "subscribed": sorted(coordinator.device_manager._subscribed),
+        "push_stats": coordinator.device_manager.push_stats,
         # The manager retains the latest readings for existing and unavailable devices.
         "devices": {
             device_id: _device_diagnostics(device)

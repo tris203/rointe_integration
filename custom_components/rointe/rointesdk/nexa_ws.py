@@ -7,7 +7,7 @@ import logging
 import ssl
 import threading
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 LOGGER = logging.getLogger(__name__)
 
@@ -19,6 +19,10 @@ STALE_AFTER_SECONDS = 300
 CONNECT_TIMEOUT_SECONDS = 5
 AUTH_TIMEOUT_SECONDS = 5
 REQUEST_TIMEOUT_SECONDS = 8
+
+# Called with (subscribed path, path relative to it, data, is_merge) from the
+# socket thread whenever Firebase pushes a change under a subscribed path.
+PushCallback = Callable[[str, str, Any, bool], None]
 
 
 class NexaWebSocket:
@@ -47,6 +51,12 @@ class NexaWebSocket:
         self._stop = threading.Event()
         self._keepalive_thread: Optional[threading.Thread] = None
 
+        # Subscribed path (no leading slash) -> callback. Re-sent on reconnect.
+        self._subscriptions: Dict[str, PushCallback] = {}
+        # Firebase splits large messages: a frame holding a count, then parts.
+        self._frames_left = 0
+        self._frame_parts: List[str] = []
+
     # -------------------- public --------------------
 
     def request(self, action: str, body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -66,6 +76,19 @@ class NexaWebSocket:
                 with self._lock:
                     self._renew()
         return None
+
+    def subscribe(self, path: str, callback: PushCallback) -> bool:
+        """Listen for changes under path; Firebase pushes the current value first."""
+        path = path.strip("/")
+        self._subscriptions[path] = callback
+        if not self._ensure_connected():
+            return False
+        self._send_listen(path)
+        return True
+
+    def unsubscribe_all(self) -> None:
+        """Forget every subscription (the socket is left open)."""
+        self._subscriptions.clear()
 
     def invalidate_auth(self) -> None:
         """Force re-authentication on the next request (e.g. after token refresh)."""
@@ -129,16 +152,28 @@ class NexaWebSocket:
 
         def on_message(ws, message):
             self._last_message_time = time.monotonic()
-            if message.strip() == "0":
-                return  # keep-alive reply
+            if self._frames_left:
+                self._frame_parts.append(message)
+                self._frames_left -= 1
+                if self._frames_left:
+                    return
+                message = "".join(self._frame_parts)
+                self._frame_parts = []
+            elif message.strip().isdigit():
+                # "0" is a keep-alive reply; other numbers announce split frames.
+                self._frames_left = int(message.strip())
+                return
             try:
                 msg = json.loads(message)
             except ValueError:
                 return
-            if msg.get("t") != "d" or "d" not in msg:
+            if not isinstance(msg, dict) or msg.get("t") != "d" or "d" not in msg:
                 return
             data_block = msg["d"]
             req_id = data_block.get("r")
+            if req_id is None and data_block.get("a") in ("d", "m"):
+                self._dispatch_push(data_block.get("b") or {}, data_block["a"] == "m")
+                return
             if req_id is None or "b" not in data_block:
                 return
             with self._pending_lock:
@@ -189,6 +224,9 @@ class NexaWebSocket:
 
         self._authed_token = token
         self._start_keepalive()
+        # A new socket has no listens; restore them.
+        for path in list(self._subscriptions):
+            self._send_listen(path)
         LOGGER.debug("Nexa WebSocket connected and authenticated")
         return True
 
@@ -236,6 +274,32 @@ class NexaWebSocket:
         with self._pending_lock:
             self._pending.pop(rid, None)
         return waiter["response"]
+
+    def _send_listen(self, path: str) -> None:
+        """Send a listen without waiting; its acknowledgement is not needed."""
+        ws = self._ws
+        if ws is None:
+            return
+        with self._pending_lock:
+            self._next_rid += 1
+            rid = self._next_rid
+        try:
+            ws.send(
+                json.dumps({"t": "d", "d": {"r": rid, "a": "q", "b": {"p": "/" + path, "h": ""}}})
+            )
+        except Exception as err:  # noqa: BLE001
+            LOGGER.debug("Nexa WebSocket listen failed for %s: %s", path, err)
+
+    def _dispatch_push(self, body: Dict[str, Any], is_merge: bool) -> None:
+        """Route a pushed change to the subscription that covers its path."""
+        pushed = str(body.get("p", "")).strip("/")
+        for path, callback in list(self._subscriptions.items()):
+            if pushed == path or pushed.startswith(path + "/"):
+                try:
+                    callback(path, pushed[len(path) :].strip("/"), body.get("d"), is_merge)
+                except Exception:  # noqa: BLE001
+                    LOGGER.exception("Error handling Nexa push for %s", pushed)
+                return
 
     def _fail_pending(self) -> None:
         """Wake every waiter so callers don't sit out the full timeout."""

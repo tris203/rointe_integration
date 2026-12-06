@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+import copy
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 from .rointesdk.device import RointeDevice, ScheduleMode
@@ -63,6 +66,31 @@ def determine_latest_firmware(
     return current_firmware
 
 
+def _apply_firebase_change(tree: Any, rel_path: str, value: Any, is_merge: bool) -> Any:
+    """Apply a Firebase set ("d") or merge ("m") at rel_path within tree."""
+    if is_merge and isinstance(value, dict):
+        for key, child in value.items():
+            tree = _apply_firebase_change(
+                tree, f"{rel_path}/{key}".strip("/"), child, False
+            )
+        return tree
+    if not rel_path:
+        return value
+    if not isinstance(tree, dict):
+        tree = {}
+    node = tree
+    *parents, leaf = rel_path.split("/")
+    for part in parents:
+        if not isinstance(node.get(part), dict):
+            node[part] = {}
+        node = node[part]
+    if value is None:
+        node.pop(leaf, None)
+    else:
+        node[leaf] = value
+    return tree
+
+
 class RointeDeviceManager:
     """Device Manager."""
 
@@ -86,6 +114,66 @@ class RointeDeviceManager:
 
         self.rointe_devices: dict[str, RointeDevice] = {}
         self._failing_devices: set[str] = set()
+        self._subscribed: set[str] = set()
+        self._on_push: Callable[[], None] | None = None
+        # device_id -> {"count": pushes applied, "last": ISO time}; diagnostics.
+        self.push_stats: dict[str, dict[str, Any]] = {}
+
+    async def async_subscribe(self, on_push: Callable[[], None]) -> None:
+        """Subscribe to pushed changes for devices not yet subscribed.
+
+        on_push runs on the event loop after a device has been updated.
+        """
+        if not self.rointe_api.use_nexa_ws:
+            return
+        self._on_push = on_push
+        for device_id, device in list(self.rointe_devices.items()):
+            if device_id in self._subscribed:
+                continue
+            callback = partial(self._handle_push_threadsafe, device_id)
+            if await self.hass.async_add_executor_job(
+                self.rointe_api.subscribe_device, device, callback
+            ):
+                self._subscribed.add(device_id)
+                LOGGER.debug("Subscribed to pushed updates for %s", device.name)
+
+    def _handle_push_threadsafe(
+        self, device_id: str, _path: str, rel_path: str, data: Any, is_merge: bool
+    ) -> None:
+        """Hand a push from the socket thread to the event loop."""
+        self.hass.loop.call_soon_threadsafe(
+            self._apply_push, device_id, rel_path, data, is_merge
+        )
+
+    def _apply_push(
+        self, device_id: str, rel_path: str, data: Any, is_merge: bool
+    ) -> None:
+        """Apply a pushed change to the device's last payload and notify entities."""
+        device = self.rointe_devices.get(device_id)
+        if device is None:
+            return
+        raw = _apply_firebase_change(
+            copy.deepcopy(device.raw_data), rel_path, data, is_merge
+        )
+        if not isinstance(raw, dict) or "type" not in raw:
+            return
+        device.update_data(
+            {
+                "data": raw,
+                "serialnumber": device.serialnumber,
+                "firmware": {
+                    "firmware_version_device": device.firmware_version,
+                    "hardware_version": device.hardware_version,
+                },
+            },
+            device.energy_data,
+            device.latest_firmware_version,
+        )
+        stats = self.push_stats.setdefault(device_id, {"count": 0})
+        stats["count"] += 1
+        stats["last"] = datetime.now().isoformat()
+        if self._on_push is not None:
+            self._on_push()
 
     def _fail_all_devices(self):
         """Set all devices as unavailable."""

@@ -8,7 +8,7 @@ import logging
 import threading
 import time
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import requests
 from requests.exceptions import RequestException
@@ -1455,6 +1455,20 @@ class RointeAPI:
                 effective_power=0,
             ),
             None,
+        )
+
+    def subscribe_device(
+        self, device: RointeDevice, callback: Callable[[str, str, Any, bool], None]
+    ) -> bool:
+        """Receive pushed changes to a Nexa device's data (blocking)."""
+
+        if not self.use_nexa_ws or not self._ensure_valid_auth():
+            return False
+        nexa_ws = self._get_nexa_ws()
+        if nexa_ws is None:
+            return False
+        return nexa_ws.subscribe(
+            f"/devices/{self._get_nexa_device_key(device)}/data", callback
         )
 
     def _get_nexa_ws(self) -> Optional[NexaWebSocket]:

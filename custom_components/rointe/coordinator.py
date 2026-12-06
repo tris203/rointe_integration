@@ -22,6 +22,8 @@ from .const import DOMAIN, LOGGER, PLATFORMS
 from .device_manager import RointeDeviceManager
 
 ROINTE_API_REFRESH_INTERVAL = timedelta(seconds=15)
+# With pushed updates, polling only refreshes energy and catches missed pushes.
+ROINTE_PUSH_REFRESH_INTERVAL = timedelta(seconds=60)
 
 
 @dataclass
@@ -58,7 +60,9 @@ class RointeDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RointeDevice]]
             LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
-            update_interval=ROINTE_API_REFRESH_INTERVAL,
+            update_interval=ROINTE_PUSH_REFRESH_INTERVAL
+            if device_manager.rointe_api.use_nexa_ws
+            else ROINTE_API_REFRESH_INTERVAL,
         )
 
         self.unregistered_keys = {platform: {} for platform in PLATFORMS}
@@ -89,6 +93,8 @@ class RointeDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RointeDevice]]
 
         for device in new_devices.values():
             device_update_info(self.hass, self.config_entry.entry_id, device)
+
+        await self.device_manager.async_subscribe(self.async_update_listeners)
 
         return new_devices
 

@@ -16,6 +16,7 @@ from .const import (
     CONF_PASSWORD,
     CONF_USERNAME,
     DOMAIN,
+    LOGGER,
     PLATFORMS,
 )
 from .coordinator import RointeDataUpdateCoordinator
@@ -70,32 +71,30 @@ def _async_remove_stale_entities(
 ) -> None:
     """Remove entities this version no longer provides for a reporting device.
 
-    Entities of devices missing from this refresh are kept, so a cloud outage
-    at startup cannot delete them.
+    Platform setup has added every provided entity by now, so a registry entry
+    without a state is stale. It is only removed when the same device has a
+    live entity on the same platform, so a failed platform or a device missing
+    from this refresh cannot lose its entities.
     """
     entity_registry = er.async_get(hass)
     device_registry = dr.async_get(hass)
-    for entity_entry in er.async_entries_for_config_entry(
-        entity_registry, entry.entry_id
-    ):
-        if entity_entry.disabled_by or not entity_entry.device_id:
-            continue
-        state = hass.states.get(entity_entry.entity_id)
-        if state is None or not state.attributes.get("restored"):
+    entries = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    live = {
+        (e.device_id, e.domain)
+        for e in entries
+        if hass.states.get(e.entity_id) is not None
+    }
+    for entity_entry in entries:
+        if (
+            entity_entry.disabled_by
+            or hass.states.get(entity_entry.entity_id) is not None
+            or (entity_entry.device_id, entity_entry.domain) not in live
+        ):
             continue
         device_entry = device_registry.async_get(entity_entry.device_id)
         if device_entry and any(
             domain == DOMAIN and rointe_id in coordinator.device_manager.rointe_devices
             for domain, rointe_id in device_entry.identifiers
         ):
+            LOGGER.info("Removing %s, no longer provided", entity_entry.entity_id)
             entity_registry.async_remove(entity_entry.entity_id)
-
-
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry and removes event handlers."""
-
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        coordinator = hass.data[DOMAIN].pop(entry.entry_id)
-        await hass.async_add_executor_job(coordinator.device_manager.rointe_api.close)
-
-    return unload_ok

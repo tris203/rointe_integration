@@ -209,18 +209,6 @@ SENSOR_DESCRIPTIONS = [
         last_reset_fn=lambda radiator: None,
         supported_fn=lambda radiator: "boost_active" in radiator.raw_data,
     ),
-    # Timer countdown
-    RointeSensorEntityDescription(
-        key="timer_time_remaining",
-        name="Timer Time Remaining",
-        icon="mdi:timer",
-        native_unit_of_measurement=UnitOfTime.SECONDS,
-        state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda radiator: radiator.timer_time if radiator.timer_mode else 0,
-        last_reset_fn=lambda radiator: None,
-        available_fn=lambda radiator: radiator.timer_mode,
-        supported_fn=lambda radiator: "timer_mode" in radiator.raw_data,
-    ),
     # Charge percentage (storage heaters)
     RointeSensorEntityDescription(
         key="charge_percentage",

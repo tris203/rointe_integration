@@ -44,8 +44,9 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[RointeBinarySensorEntityDescription, ...] = (
         key="window_open",
         name="Window Open",
         device_class=BinarySensorDeviceClass.WINDOW,
-        value_fn=lambda device: device.windows_open_status,
-        available_fn=lambda device: device.windows_open_mode,
+        # Closed while detection is off; the status field can be stale then.
+        value_fn=lambda device: device.windows_open_mode
+        and device.windows_open_status,
         supported_fn=lambda device: "windows_open_mode" in device.raw_data,
     ),
     RointeBinarySensorEntityDescription(

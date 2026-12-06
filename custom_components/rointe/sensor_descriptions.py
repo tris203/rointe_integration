@@ -145,7 +145,7 @@ SENSOR_DESCRIPTIONS = [
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda radiator: radiator.temp,
+        value_fn=lambda radiator: radiator.get_effective_target_temperature(),
         last_reset_fn=lambda radiator: None,
     ),
     # Energy usage in kWh (for Energy Dashboard)

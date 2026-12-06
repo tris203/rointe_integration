@@ -127,27 +127,11 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
 
     @property
     def hvac_action(self) -> HVACAction:
-        """Return the current HVAC action.
-
-        Note: Firebase status_warming can be stale, so we derive the action
-        from the temperature differential rather than trusting the device state.
-        """
-
-        # Forced to off, either on Manual or Auto mode.
+        """Return the current HVAC action."""
         if not self._radiator.power:
             return HVACAction.OFF
 
-        # Get the effective target temperature (schedule-aware in AUTO mode)
-        target = self._radiator.get_effective_target_temperature()
-        current = self._radiator.temp_probe
-
-        # If current temp is at or above target, we're idle
-        if current >= target:
-            return HVACAction.IDLE
-
-        # Target is above current temp - the radiator should be heating
-        # Don't trust stale status_warming from Firebase; derive from temps
-        return HVACAction.HEATING
+        return HVACAction.HEATING if self._radiator.heating_demand else HVACAction.IDLE
 
     @property
     def preset_mode(self) -> str | None:

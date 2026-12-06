@@ -51,13 +51,13 @@ The Legacy platform uses traditional REST API polling:
 
 ### Heating State Detection
 
-The integration determines whether a radiator is actively heating based on temperature differential rather than device-reported state (which can be stale):
+The climate action and Heating binary sensor use the current room temperature and the active target to infer whether the radiator needs heat.
 
 - **Heating**: Target temperature > Current temperature (and power is on)
 - **Idle**: Current temperature ≥ Target temperature
 - **Off**: Device power is off
 
-This approach ensures the UI accurately reflects what the radiator is doing, even when cloud data is delayed.
+The Heating binary sensor follows this inferred demand. The device diagnostics include the original `status_warming` value for troubleshooting.
 
 ## Supported Devices
 
@@ -148,7 +148,7 @@ After setup, the following entities are created for each radiator:
 
 | Entity | Description |
 |--------|-------------|
-| `binary_sensor.{device_name}_heating` | Whether the radiator is actively heating |
+| `binary_sensor.{device_name}_heating` | Whether the powered radiator is below its active target temperature |
 | `binary_sensor.{device_name}_window_open` | Window open detection (if supported) |
 
 ### Switches
@@ -214,6 +214,10 @@ To add your radiators to the Energy Dashboard:
 
 - This usually indicates a temporary connection issue
 - The integration will automatically reconnect when the connection is restored
+
+### Download Diagnostics
+
+In Home Assistant, open **Settings → Devices & services**, select your Rointe device, and choose **Download diagnostics** from its three-dot menu. The snapshot shows which device fields Rointe supplied alongside the integration's calculated heating demand and target temperature. For an intermittent issue, capture one snapshot during the issue and another when the device is behaving as expected.
 
 ### Debug Logging
 

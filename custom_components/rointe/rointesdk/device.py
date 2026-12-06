@@ -120,7 +120,7 @@ class RointeDevice:
     charge_percentage: int
 
     # Raw data storage for debugging and flexibility
-    _data: dict
+    raw_data: dict
 
     def __init__(
         self,
@@ -134,7 +134,6 @@ class RointeDevice:
         self.type = device_info["data"]["type"]
         self.product_version = str.lower(device_info["data"]["product_version"])
         self.serialnumber = device_info["serialnumber"]
-        self._data = device_info.get("data", {})
         self.update_data(device_info, energy_data, latest_fw)
 
     def update_data(
@@ -146,7 +145,7 @@ class RointeDevice:
         """Update the device data from a Json object."""
 
         data = device_info["data"]
-        self._data = data  # Keep raw data for debugging
+        self.raw_data = data
         firmware_data = device_info.get("firmware")
 
         self.name = data.get("name", "")
@@ -352,6 +351,11 @@ class RointeDevice:
 
         # Fallback to current temp setpoint
         return self.temp
+
+    @property
+    def heating_demand(self) -> bool:
+        """Infer heat demand from power and the current setpoint."""
+        return self.power and self.temp_probe < self.get_effective_target_temperature()
 
     @property
     def heating(self) -> bool:

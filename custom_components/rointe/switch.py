@@ -70,6 +70,7 @@ SWITCH_DESCRIPTIONS: tuple[RointeSwitchEntityDescription, ...] = (
         icon="mdi:motion-sensor",
         field_name="pir_mode",
         value_fn=lambda device: device.pir_mode,
+        available_fn=lambda device: device.raw_data.get("pir_mode") is not None,
     ),
     RointeSwitchEntityDescription(
         key="do_not_disturb",

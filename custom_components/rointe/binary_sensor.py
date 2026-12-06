@@ -60,7 +60,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[RointeBinarySensorEntityDescription, ...] = (
         key="heating",
         name="Heating",
         device_class=BinarySensorDeviceClass.HEAT,
-        value_fn=lambda device: device.status_warming == 2,
+        value_fn=lambda device: device.heating_demand,
     ),
     RointeBinarySensorEntityDescription(
         key="connected",
@@ -81,16 +81,10 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[RointeBinarySensorEntityDescription, ...] = (
         value_fn=lambda device: device.block_remote,
     ),
     RointeBinarySensorEntityDescription(
-        key="presence_mode",
-        name="Presence Detection",
-        device_class=BinarySensorDeviceClass.MOTION,
-        value_fn=lambda device: device.pir_mode,
-    ),
-    RointeBinarySensorEntityDescription(
         key="pilot_wire",
         name="Pilot Wire Mode",
-        device_class=BinarySensorDeviceClass.PLUG,
         value_fn=lambda device: device.pilot_mode,
+        available_fn=lambda device: device.raw_data.get("pilot_mode") is not None,
     ),
     RointeBinarySensorEntityDescription(
         key="charging",

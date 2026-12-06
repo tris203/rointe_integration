@@ -85,10 +85,15 @@ def _async_remove_stale_entities(
         if hass.states.get(e.entity_id) is not None
     }
     for entity_entry in entries:
+        # Firmware update entities are no longer created without a catalogue.
+        firmware_orphan = entity_entry.unique_id.endswith("-fw_update_available")
         if (
             entity_entry.disabled_by
             or hass.states.get(entity_entry.entity_id) is not None
-            or (entity_entry.device_id, entity_entry.domain) not in live
+            or (
+                not firmware_orphan
+                and (entity_entry.device_id, entity_entry.domain) not in live
+            )
         ):
             continue
         device_entry = device_registry.async_get(entity_entry.device_id)

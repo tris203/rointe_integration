@@ -35,7 +35,8 @@ class RointeBinarySensorEntityDescription(
     """Describes a Rointe binary sensor entity."""
 
     available_fn: Callable[[RointeDevice], bool] = lambda _: True
-    supported_fn: Callable[[RointeDevice], bool] = lambda _: True
+    # Whether to create the entity at all; defaults to available_fn.
+    supported_fn: Callable[[RointeDevice], bool] | None = None
 
 
 BINARY_SENSOR_DESCRIPTIONS: tuple[RointeBinarySensorEntityDescription, ...] = (
@@ -52,6 +53,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[RointeBinarySensorEntityDescription, ...] = (
         name="Boost Active",
         device_class=BinarySensorDeviceClass.RUNNING,
         value_fn=lambda device: device.boost_active,
+        supported_fn=lambda device: "boost_active" in device.raw_data,
     ),
     RointeBinarySensorEntityDescription(
         key="timer_active",
@@ -125,7 +127,7 @@ async def async_setup_entry(
     entities: list[RointeBinarySensor] = []
     for device_id, device in coordinator.devices.items():
         for description in BINARY_SENSOR_DESCRIPTIONS:
-            if description.supported_fn(device):
+            if (description.supported_fn or description.available_fn)(device):
                 entities.append(
                     RointeBinarySensor(device, coordinator, description)
                 )

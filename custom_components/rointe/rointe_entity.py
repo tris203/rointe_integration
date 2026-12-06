@@ -97,6 +97,10 @@ class RointeRadiatorEntity(CoordinatorEntity):
             model=product_name,
             sw_version=device.firmware_version,
             hw_version=getattr(device, 'hardware_version', None),
+            # Only applied when the device is first registered.
+            suggested_area=(self.coordinator.rointe_api.nexa_room(device.id) or {}).get(
+                "name"
+            ),
         )
 
     @property

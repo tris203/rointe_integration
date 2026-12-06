@@ -66,7 +66,7 @@ def _get_effective_power(device: RointeDevice) -> float:
 
 def _get_schedule_status(device: RointeDevice) -> str:
     """Get current schedule block."""
-    mode = device.get_current_schedule_mode()
+    mode = device.get_active_mode()
     if mode == ScheduleMode.COMFORT:
         return "comfort"
     if mode == ScheduleMode.ECO:

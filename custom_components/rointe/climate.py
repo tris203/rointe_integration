@@ -144,7 +144,7 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
 
         # In AUTO mode, derive preset from schedule
         if self._radiator.mode == RointeOperationMode.AUTO:
-            schedule_mode = self._radiator.get_current_schedule_mode()
+            schedule_mode = self._radiator.get_active_mode()
             if schedule_mode == ScheduleMode.COMFORT:
                 return PRESET_COMFORT
             elif schedule_mode == ScheduleMode.ECO:

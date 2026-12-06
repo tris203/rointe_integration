@@ -204,9 +204,20 @@ class RointeDeviceManager:
             # otherwise warn on every refresh.
             log = LOGGER.debug if device_id in self._failing_devices else LOGGER.warning
             self._failing_devices.add(device_id)
-            log(
-                "Failed getting device status for %s. Error: %s",
+            room = self.rointe_api.nexa_room(device_id) or {}
+            device_name = next(
+                (
+                    dev.get("name")
+                    for dev in room.get("devices") or []
+                    if dev.get("id") == device_id
+                ),
                 device_id,
+            )
+            log(
+                "Cannot read %s (room %s): %s. Remove it in the Rointe app if it "
+                "is no longer installed",
+                device_name,
+                room.get("name", "unknown"),
                 base_data_response.error_message,
             )
 

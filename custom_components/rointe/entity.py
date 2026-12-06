@@ -56,6 +56,10 @@ class RointeRadiatorEntity(RointeBaseEntity):
             name=self._radiator.name,
             model=product_name,
             sw_version=self._radiator.firmware_version,
+            # Only applied when the device is first registered.
+            suggested_area=(self.coordinator.rointe_api.nexa_room(self._radiator.id) or {}).get(
+                "name"
+            ),
         )
 
     @property

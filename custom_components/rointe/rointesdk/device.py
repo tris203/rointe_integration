@@ -330,6 +330,24 @@ class RointeDevice:
         else:
             return ScheduleMode.NONE
 
+    def get_active_mode(self) -> ScheduleMode:
+        """Return the level (comfort, eco or frost) the device is running in auto mode.
+
+        v2 firmware reports the level it is running in `status`, including when
+        a room programme in the Nexa app drives it instead of the device
+        schedule. v3 firmware reports a fixed value there, so follow the
+        device schedule instead.
+        """
+        if self.product_version != "v3":
+            reported = {
+                "comfort": ScheduleMode.COMFORT,
+                "eco": ScheduleMode.ECO,
+                "ice": ScheduleMode.NONE,
+            }.get(self.preset)
+            if reported is not None:
+                return reported
+        return self.get_current_schedule_mode()
+
     def get_effective_target_temperature(self) -> float:
         """Return the effective target temperature based on current mode and schedule.
 
@@ -340,8 +358,7 @@ class RointeDevice:
         if self.mode == "manual":
             return self.temp
 
-        # In auto mode, determine target from schedule
-        schedule_mode = self.get_current_schedule_mode()
+        schedule_mode = self.get_active_mode()
 
         if schedule_mode == ScheduleMode.COMFORT:
             return self.comfort_temp
@@ -375,9 +392,12 @@ class RointeDevice:
         """Return True if the device is actively heating.
 
         Based on status_warming: 0=off, 1=maintaining, 2=active heating.
-        Hourly energy readings rise only while this reports 2, so it reflects
-        the heating element rather than a stale cloud value.
+        On v2 firmware hourly energy readings rise only while this reports 2.
+        v3 firmware keeps reporting 2 while its surface temperature falls, so
+        infer heating from the room temperature there.
         """
+        if self.product_version == "v3":
+            return self.heating_demand
         return self.power and self.status_warming == 2
 
     @property

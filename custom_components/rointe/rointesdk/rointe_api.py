@@ -1260,6 +1260,15 @@ class RointeAPI:
 
         return ApiResponse(True, installation, None)
 
+    def nexa_room(self, device_id: str) -> Optional[Dict[str, Any]]:
+        """Return the Nexa room (zone) a device is placed in, if known."""
+
+        for zone in (self.nexa_installation or {}).get("zones") or []:
+            for dev in zone.get("devices") or []:
+                if isinstance(dev, dict) and dev.get("id") == device_id:
+                    return zone
+        return None
+
     def _build_zone_device_map(self, installation_data: Dict[str, Any]) -> None:
         """Build zone-to-device mappings from installation data."""
 

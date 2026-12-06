@@ -77,6 +77,7 @@ def _device_diagnostics(device: RointeDevice) -> dict[str, Any]:
             "heating": device.heating,
             "heating_demand": device.heating_demand,
             "active_schedule_slot": device.get_current_schedule_mode().value,
+            "active_mode": device.get_active_mode().value,
             "effective_target_temperature": device.get_effective_target_temperature(),
         },
     }

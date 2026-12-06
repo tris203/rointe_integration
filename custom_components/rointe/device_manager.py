@@ -7,6 +7,7 @@ from collections.abc import Callable
 import copy
 from datetime import datetime
 from functools import partial
+import time
 from typing import Any
 
 from .rointesdk.device import RointeDevice, ScheduleMode
@@ -410,6 +411,31 @@ class RointeDeviceManager:
 
         LOGGER.warning("Ignoring unsupported command: %s", command)
         return False
+
+    async def async_start_boost(
+        self, device: RointeDevice, minutes: int, temperature: float | None = None
+    ) -> bool:
+        """Run the device at max power for some minutes."""
+        result: ApiResponse = await self.hass.async_add_executor_job(
+            self.rointe_api.start_boost, device, minutes, temperature
+        )
+        if not result.success:
+            LOGGER.debug("start_boost failed: %s", result.error_message)
+            return False
+        device.timer_mode = True
+        device.timer_time = int(time.time()) + minutes * 60
+        return True
+
+    async def async_cancel_boost(self, device: RointeDevice) -> bool:
+        """Stop a running boost."""
+        result: ApiResponse = await self.hass.async_add_executor_job(
+            self.rointe_api.cancel_boost, device
+        )
+        if not result.success:
+            LOGGER.debug("cancel_boost failed: %s", result.error_message)
+            return False
+        device.timer_mode = False
+        return True
 
     async def _set_device_temp(self, device: RointeDevice, new_temp: float) -> bool:
         """Set device temperature."""

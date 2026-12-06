@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -198,16 +198,17 @@ SENSOR_DESCRIPTIONS = [
         last_reset_fn=lambda radiator: None,
         attributes_fn=lambda radiator: {"ssid": radiator.wifi_ssid} if radiator.wifi_ssid else None,
     ),
-    # Boost countdown
+    # Max power timer, shown as the climate boost preset
     RointeSensorEntityDescription(
-        key="boost_time_remaining",
-        name="Boost Time Remaining",
-        icon="mdi:rocket-launch",
-        native_unit_of_measurement=UnitOfTime.SECONDS,
-        state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda radiator: radiator.boost_countdown if radiator.boost_active else 0,
+        key="boost_end",
+        name="Boost End",
+        icon="mdi:timer-outline",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda radiator: datetime.fromtimestamp(radiator.timer_time, UTC)
+        if radiator.timer_mode and radiator.timer_time
+        else None,
         last_reset_fn=lambda radiator: None,
-        supported_fn=lambda radiator: "boost_active" in radiator.raw_data,
+        supported_fn=lambda radiator: "timer_mode" in radiator.raw_data,
     ),
     # Charge percentage (storage heaters)
     RointeSensorEntityDescription(

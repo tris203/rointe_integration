@@ -394,8 +394,11 @@ class RointeDevice:
         Based on status_warming: 0=off, 1=maintaining, 2=active heating.
         On v2 firmware hourly energy readings rise only while this reports 2.
         v3 firmware keeps reporting 2 while its surface temperature falls, so
-        infer heating from the room temperature there.
+        infer heating from the room temperature there. The max power timer
+        (boost) runs the element while status_warming still reports 1.
         """
+        if self.power and self.timer_mode:
+            return True
         if self.product_version == "v3":
             return self.heating_demand
         return self.power and self.status_warming == 2

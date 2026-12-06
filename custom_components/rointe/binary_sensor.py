@@ -50,15 +50,8 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[RointeBinarySensorEntityDescription, ...] = (
         supported_fn=lambda device: "windows_open_mode" in device.raw_data,
     ),
     RointeBinarySensorEntityDescription(
-        key="boost_active",
-        name="Boost Active",
-        device_class=BinarySensorDeviceClass.RUNNING,
-        value_fn=lambda device: device.boost_active,
-        supported_fn=lambda device: "boost_active" in device.raw_data,
-    ),
-    RointeBinarySensorEntityDescription(
         key="timer_active",
-        name="Timer Active",
+        name="Boost",
         device_class=BinarySensorDeviceClass.RUNNING,
         value_fn=lambda device: device.timer_mode,
     ),

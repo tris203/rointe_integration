@@ -7,6 +7,7 @@ from typing import Any
 from .rointesdk.device import RointeDevice
 
 from homeassistant.components.climate import (
+    PRESET_BOOST,
     PRESET_COMFORT,
     PRESET_ECO,
     ClimateEntity,
@@ -37,6 +38,9 @@ ROINTE_HASS_MAP = {
     RointePreset.ICE: RointePreset.ICE,
 }
 
+# The Rointe app runs max power mode for an hour.
+BOOST_MINUTES = 60
+
 RADIATOR_TEMP_STEP = 0.5
 RADIATOR_TEMP_MIN = 7.0
 RADIATOR_TEMP_MAX = 40.0
@@ -64,7 +68,6 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
     )
     _attr_target_temperature_step = RADIATOR_TEMP_STEP
     _attr_hvac_modes = AVAILABLE_HVAC_MODES
-    _attr_preset_modes = AVAILABLE_PRESETS
 
     _attr_has_entity_name = True
     _attr_name = None
@@ -77,6 +80,9 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
         """Init the Climate entity."""
 
         super().__init__(coordinator, radiator, unique_id=radiator.id)
+        self._attr_preset_modes = list(AVAILABLE_PRESETS)
+        if "timer_mode" in radiator.raw_data:
+            self._attr_preset_modes.append(PRESET_BOOST)
 
     @property
     def native_target_temperature(self) -> float | None:
@@ -85,6 +91,9 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
         # Check if device is off
         if not self._radiator.power:
             return None
+
+        if self._radiator.timer_mode:
+            return self._radiator.timer_temp
 
         # In AUTO mode, use the schedule-aware effective target temperature
         if self._radiator.mode == RointeOperationMode.AUTO:
@@ -142,6 +151,9 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
         """
         from .rointesdk.model import ScheduleMode
 
+        if self._radiator.timer_mode:
+            return PRESET_BOOST
+
         # In AUTO mode, derive preset from schedule
         if self._radiator.mode == RointeOperationMode.AUTO:
             schedule_mode = self._radiator.get_active_mode()
@@ -163,6 +175,8 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
         target_temperature = kwargs["temperature"]
 
         LOGGER.debug("Setting temperature to %s", target_temperature)
+
+        await self._async_cancel_boost()
 
         if not RADIATOR_TEMP_MIN <= target_temperature <= RADIATOR_TEMP_MAX:
             raise HomeAssistantError(
@@ -186,6 +200,7 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
 
         LOGGER.debug("Setting HVAC mode to %s", hvac_mode)
 
+        await self._async_cancel_boost()
         if not await self.device_manager.send_command(
             self._radiator, RointeCommand.SET_HVAC_MODE, hvac_mode
         ):
@@ -199,6 +214,17 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
         """Set new target preset mode."""
         LOGGER.debug("Setting preset mode: %s", preset_mode)
 
+        if preset_mode == PRESET_BOOST:
+            if not await self.device_manager.async_start_boost(
+                self._radiator, BOOST_MINUTES
+            ):
+                raise HomeAssistantError(
+                    f"Failed to start boost for {self._radiator.name}"
+                )
+            await self._signal_thermostat_update()
+            return
+
+        await self._async_cancel_boost()
         if not await self.device_manager.send_command(
             self._radiator, RointeCommand.SET_PRESET, preset_mode
         ):
@@ -207,6 +233,13 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
             )
 
         await self._signal_thermostat_update()
+
+    async def _async_cancel_boost(self) -> None:
+        """End a running boost before applying another setting."""
+        if self._radiator.timer_mode and not await self.device_manager.async_cancel_boost(
+            self._radiator
+        ):
+            raise HomeAssistantError(f"Failed to stop boost for {self._radiator.name}")
 
     async def _signal_thermostat_update(self):
         """Signal a radiator change."""

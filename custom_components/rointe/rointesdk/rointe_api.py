@@ -903,6 +903,36 @@ class RointeAPI:
 
         return self._send_patch_request(url, args, body)
 
+    def start_boost(
+        self, device: RointeDevice, minutes: int, temperature: float | None = None
+    ) -> ApiResponse:
+        """Run the device timer (the app's max power mode) for some minutes.
+
+        Only the timer fields are written, so the device returns to its
+        previous mode, including its schedule, when the timer ends.
+        """
+        if not self.use_nexa_ws:
+            return ApiResponse(False, None, "Boost is only supported on Nexa.")
+        if not self._ensure_valid_auth():
+            return ApiResponse(False, None, "Invalid authentication.")
+        body = {
+            "timer_temp": temperature
+            if temperature is not None
+            else device.um_max_temp or 30,
+            "timer_time": int(time.time()) + minutes * 60,
+            "timer_mode": True,
+        }
+        return self._write_via_websocket(self._get_nexa_device_key(device), body)
+
+    def cancel_boost(self, device: RointeDevice) -> ApiResponse:
+        """Stop the device timer the way the Rointe app does."""
+        if not self.use_nexa_ws:
+            return ApiResponse(False, None, "Boost is only supported on Nexa.")
+        if not self._ensure_valid_auth():
+            return ApiResponse(False, None, "Invalid authentication.")
+        body = {"timer_mode": False, "timer_time": int(time.time())}
+        return self._write_via_websocket(self._get_nexa_device_key(device), body)
+
     def set_device_mode(self, device: RointeDevice, hvac_mode: str) -> ApiResponse:
         """Set the HVAC mode."""
 

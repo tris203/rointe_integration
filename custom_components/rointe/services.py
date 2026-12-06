@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import logging
-import time
 from typing import Any
 
 import voluptuous as vol
 
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -95,16 +95,10 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 temperature,
             )
 
-            # Convert minutes to seconds
-            duration_seconds = duration * 60
-
-            await hass.async_add_executor_job(
-                _activate_boost,
-                coordinator.rointe_api,
-                device,
-                duration_seconds,
-                temperature,
-            )
+            if not await coordinator.device_manager.async_start_boost(
+                device, duration, temperature
+            ):
+                raise HomeAssistantError(f"Failed to start boost for {device.name}")
 
             await coordinator.async_request_refresh()
 
@@ -115,11 +109,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         for coordinator, device in _resolve_targets(hass, entity_ids):
             _LOGGER.info("Deactivating boost for %s", device.name)
 
-            await hass.async_add_executor_job(
-                _deactivate_boost,
-                coordinator.rointe_api,
-                device,
-            )
+            if not await coordinator.device_manager.async_cancel_boost(device):
+                raise HomeAssistantError(f"Failed to stop boost for {device.name}")
 
             await coordinator.async_request_refresh()
 
@@ -160,28 +151,6 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         async_set_schedule,
         schema=SERVICE_SET_SCHEDULE_SCHEMA,
     )
-
-
-def _activate_boost(api, device, duration_seconds: int, temperature: float | None) -> None:
-    """Start the device timer, which the Rointe app calls max mode."""
-    device_key = api._get_nexa_device_key(device)
-    body: dict[str, Any] = {
-        "timer_temp": temperature
-        if temperature is not None
-        else device.raw_data.get("um_max_temp", 30),
-        "timer_time": int(time.time()) + duration_seconds,
-        "timer_mode": True,
-    }
-    if api.use_nexa_ws:
-        api._write_via_websocket(device_key, body)
-
-
-def _deactivate_boost(api, device) -> None:
-    """Cancel the device timer the way the Rointe app does."""
-    device_key = api._get_nexa_device_key(device)
-    body = {"timer_mode": False, "timer_time": int(time.time())}
-    if api.use_nexa_ws:
-        api._write_via_websocket(device_key, body)
 
 
 def _set_schedule(api, device, schedule: dict) -> None:

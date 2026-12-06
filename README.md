@@ -121,7 +121,14 @@ If you're unsure which to use, try Nexa first. If your devices don't appear, rec
 
 ## Entities
 
-After setup, the following entities are created for each radiator:
+On the device page, **Configuration** contains settings such as the comfort,
+eco and frost protection temperatures, temperature limits, and control locks.
+**Diagnostic** contains readings such as connectivity, heating status and
+Wi-Fi signal.
+
+The separate target temperature, heating, heating status, lock status, nominal
+power and Wi-Fi signal entities are disabled when first registered. Enable them
+from the entity settings if you need them for a dashboard or automation.
 
 ### Climate
 

@@ -8,6 +8,7 @@ from typing import Any, Callable
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
@@ -30,6 +31,7 @@ class RointeSwitchEntityDescription(
 ):
     """Describes a Rointe switch entity."""
 
+    entity_category: EntityCategory | None = EntityCategory.CONFIG
     available_fn: Callable[[RointeDevice], bool] = lambda _: True
     icon_on: str | None = None
     icon_off: str | None = None

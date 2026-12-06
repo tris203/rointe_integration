@@ -12,6 +12,7 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
@@ -60,29 +61,37 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[RointeBinarySensorEntityDescription, ...] = (
         key="heating",
         name="Heating",
         device_class=BinarySensorDeviceClass.HEAT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         value_fn=lambda device: device.heating_demand,
     ),
     RointeBinarySensorEntityDescription(
         key="connected",
         name="Connected",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda device: device.is_alive,
     ),
     RointeBinarySensorEntityDescription(
         key="local_lock",
         name="Local Controls Locked",
         device_class=BinarySensorDeviceClass.LOCK,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         value_fn=lambda device: device.block_local,
     ),
     RointeBinarySensorEntityDescription(
         key="remote_lock",
         name="Remote Controls Locked",
         device_class=BinarySensorDeviceClass.LOCK,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         value_fn=lambda device: device.block_remote,
     ),
     RointeBinarySensorEntityDescription(
         key="pilot_wire",
         name="Pilot Wire Mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda device: device.pilot_mode,
         available_fn=lambda device: device.raw_data.get("pilot_mode") is not None,
     ),

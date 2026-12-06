@@ -14,6 +14,7 @@ from homeassistant.components.number import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -186,21 +187,25 @@ class RointeNumber(RointeRadiatorEntity, NumberEntity):
         )
 
     async def async_set_native_value(self, value: float) -> None:
-        """Set the value."""
-        if self._radiator is None:
-            return
-
-        await self.hass.async_add_executor_job(
-            self._set_value, self._radiator, value
-        )
-        await self.coordinator.async_request_refresh()
-
-    def _set_value(self, device: RointeDevice, value: float) -> None:
-        """Set the value via API."""
-        api = self.coordinator.rointe_api
+        """Write the setting, then reflect it until the next refresh confirms it."""
+        device = self._radiator
         field_name = self.entity_description.field_name
-
-        # For Nexa devices, use WebSocket
-        if api.use_nexa_ws:
-            device_key = api._get_nexa_device_key(device)
-            api._write_via_websocket(device_key, {field_name: value})
+        api = self.coordinator.rointe_api
+        if not api.use_nexa_ws:
+            raise HomeAssistantError(f"{self.name} can only be changed on Nexa accounts")
+        # Whole-degree limits are stored as integers.
+        payload: float = int(value) if value == int(value) and isinstance(
+            device.raw_data.get(field_name), int
+        ) else value
+        result = await self.hass.async_add_executor_job(
+            api._write_via_websocket,
+            api._get_nexa_device_key(device),
+            {field_name: payload},
+        )
+        if not result.success:
+            raise HomeAssistantError(
+                f"Failed to set {self.name} on {device.name}: {result.error_message}"
+            )
+        device.raw_data[field_name] = payload
+        self.async_write_ha_state()
+        await self.coordinator.async_request_refresh()

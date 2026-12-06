@@ -8,6 +8,7 @@ from typing import Any, Callable
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -157,33 +158,35 @@ class RointeSwitch(RointeRadiatorEntity, SwitchEntity):
         if self._radiator is None:
             return
 
-        await self.hass.async_add_executor_job(
-            self._set_value, self._radiator, True
-        )
-        await self.coordinator.async_request_refresh()
+        await self._async_write(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         if self._radiator is None:
             return
 
-        await self.hass.async_add_executor_job(
-            self._set_value, self._radiator, False
-        )
-        await self.coordinator.async_request_refresh()
+        await self._async_write(False)
 
-    def _set_value(self, device: RointeDevice, value: bool) -> None:
-        """Set the switch value via API."""
-        api = self.coordinator.rointe_api
+    async def _async_write(self, value: bool) -> None:
+        """Write the setting, then reflect it until the next refresh confirms it."""
+        device = self._radiator
         field_name = self.entity_description.field_name
-
-        # For Nexa devices, use WebSocket
-        if api.use_nexa_ws:
-            device_key = api._get_nexa_device_key(device)
-            # Convert bool to int for Nexa API
-            int_value = 1 if value else 0
-            # Some fields use bool directly
-            if field_name in ("ice_mode", "user_mode"):
-                api._write_via_websocket(device_key, {field_name: value})
-            else:
-                api._write_via_websocket(device_key, {field_name: int_value})
+        api = self.coordinator.rointe_api
+        if not api.use_nexa_ws:
+            raise HomeAssistantError(f"{self.name} can only be changed on Nexa accounts")
+        # Match the type the device stores (bool on current firmware).
+        current = device.raw_data.get(field_name)
+        payload = int(value) if isinstance(current, int) and not isinstance(current, bool) else value
+        result = await self.hass.async_add_executor_job(
+            api._write_via_websocket,
+            api._get_nexa_device_key(device),
+            {field_name: payload},
+        )
+        if not result.success:
+            raise HomeAssistantError(
+                f"Failed to set {self.name} on {device.name}: {result.error_message}"
+            )
+        device.raw_data[field_name] = payload
+        setattr(device, field_name, value)
+        self.async_write_ha_state()
+        await self.coordinator.async_request_refresh()

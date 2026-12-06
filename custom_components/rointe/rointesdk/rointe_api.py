@@ -1502,6 +1502,13 @@ class RointeAPI:
         if "power" in data:
             fields_to_write.append(("power", int(data["power"])))
 
+        # Settings such as windows_open_mode, block_local or schedule are
+        # written as given; they were previously dropped while reporting success.
+        handled = {"temp", "comfort", "eco", "ice", "status", "mode", "power"}
+        fields_to_write.extend(
+            (key, value) for key, value in data.items() if key not in handled
+        )
+
         if not fields_to_write:
             return ApiResponse(True, None, None)
 

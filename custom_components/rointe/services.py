@@ -166,8 +166,6 @@ def _activate_boost(api, device, duration_seconds: int, temperature: float | Non
     """Start the device timer, which the Rointe app calls max mode."""
     device_key = api._get_nexa_device_key(device)
     body: dict[str, Any] = {
-        "status": "none",
-        "mode": 0,
         "timer_temp": temperature
         if temperature is not None
         else device.raw_data.get("um_max_temp", 30),

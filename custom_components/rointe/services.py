@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 import voluptuous as vol
@@ -162,30 +163,25 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
 
 def _activate_boost(api, device, duration_seconds: int, temperature: float | None) -> None:
-    """Activate boost mode via API."""
+    """Start the device timer, which the Rointe app calls max mode."""
     device_key = api._get_nexa_device_key(device)
-
     body: dict[str, Any] = {
-        "boost_active": True,
-        "boost_countdown": duration_seconds,
+        "status": "none",
+        "mode": 0,
+        "timer_temp": temperature
+        if temperature is not None
+        else device.raw_data.get("um_max_temp", 30),
+        "timer_time": int(time.time()) + duration_seconds,
+        "timer_mode": True,
     }
-
-    if temperature is not None:
-        body["temp"] = temperature
-
     if api.use_nexa_ws:
         api._write_via_websocket(device_key, body)
 
 
 def _deactivate_boost(api, device) -> None:
-    """Deactivate boost mode via API."""
+    """Cancel the device timer the way the Rointe app does."""
     device_key = api._get_nexa_device_key(device)
-
-    body = {
-        "boost_active": False,
-        "boost_countdown": 0,
-    }
-
+    body = {"timer_mode": False, "timer_time": int(time.time())}
     if api.use_nexa_ws:
         api._write_via_websocket(device_key, body)
 

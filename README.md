@@ -60,7 +60,7 @@ Rointe firmware fills in some fields with fixed placeholders, so the integration
 | Towel Rail (V2) | Yes | No | No | Yes |
 | Thermostat (CT2) | Yes | No | Yes | Yes |
 
-**Heating state** comes from the device's `status_warming` field: the climate action shows heating while the element is on, idle while the device holds its temperature, and off while it is switched off. A boost always shows as heating. V3 radiator firmware reports the same value whatever it is doing, so its climate action is not shown and its Heating, Heating Status and Effective Power entities are not created.
+**Heating state** comes from the device's `status_warming` field: the climate action shows heating while the element is on, idle while the device holds its temperature, and off while it is switched off. A boost always shows as heating. V3 radiators vary their output continuously and report the same value whenever they are not boosting, so their climate action is not shown and their Heating, Heating Status and Effective Power entities are not created. Their Surface Temperature shows how hard they are working.
 
 **Thermostats with a floor probe** regulate on the floor temperature only in manual (Heat) mode with the floor probe selected. In automatic mode they regulate on the air temperature and use the Floor Temperature Limit to stop the floor overheating. The climate entity's current temperature follows the probe the thermostat is regulating on.
 

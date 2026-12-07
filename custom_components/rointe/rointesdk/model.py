@@ -46,8 +46,9 @@ PRODUCTS: tuple[DeviceProfile, ...] = (
         "D-Series Radiator", "radiator", "v2",
         reports_heating=True, reports_level=True, user_mode=True,
     ),
-    # v3 firmware keeps status_warming at 2 whatever it is doing and reports a
-    # fixed status.
+    # v3 firmware modulates its output (PID). status_warming reads 2 except
+    # during the max power timer, when it reads 1, so it never tells when the
+    # element is on. Its status is a fixed placeholder.
     DeviceProfile(
         "Radiator v3", "radiator", "v3",
         surface_probe=True,

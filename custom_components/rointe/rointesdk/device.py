@@ -396,11 +396,14 @@ class RointeDevice:
         v3 firmware keeps reporting 2 while its surface temperature falls, so
         infer heating from the room temperature there. The max power timer
         (boost) runs the element while status_warming still reports 1.
+        Underfloor thermostats report 1 while drawing their full rated power.
         """
         if self.power and self.timer_mode:
             return True
         if self.product_version == "v3":
             return self.heating_demand
+        if self.type == "therm":
+            return self.power and self.status_warming >= 1
         return self.power and self.status_warming == 2
 
     @property

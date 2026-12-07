@@ -51,6 +51,8 @@ def _get_heating_status(device: RointeDevice) -> str:
     """Map the device-reported status_warming to a readable state."""
     if not device.power:
         return "off"
+    if device.heating:
+        return "heating"
     return {2: "heating", 1: "maintaining"}.get(device.status_warming, "idle")
 
 
@@ -109,7 +111,6 @@ SENSOR_DESCRIPTIONS = [
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
-        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda radiator: radiator.temp_floor,
         last_reset_fn=lambda radiator: None,
         # Thermostats always carry a floor probe; radiators report a placeholder.

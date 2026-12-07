@@ -384,12 +384,15 @@ class RointeDevice:
 
     @property
     def room_temperature(self) -> float:
-        """Return the reading configured as the room temperature.
+        """Return the reading the thermostat regulates on.
 
-        Thermostats installed outside the room they heat are set to use the
-        floor probe, the only sensor in that room.
+        CT2 thermostats regulate on the floor probe only in manual mode with
+        the probe selected. In automatic mode they always regulate on the air
+        sensor and use the floor probe as a limit.
         """
-        return self.temp_floor if self.use_floor_probe else self.temp_probe
+        if self.use_floor_probe and self.mode == "manual":
+            return self.temp_floor
+        return self.temp_probe
 
     @property
     def heating_demand(self) -> bool:

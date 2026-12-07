@@ -31,7 +31,6 @@ class RointeDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RointeDevice]]
         """Initialize Rointe data updater."""
         self.device_manager = device_manager
         device_manager.on_change = self.async_update_listeners
-        device_manager.request_refresh = self.async_request_refresh
 
         super().__init__(
             hass,

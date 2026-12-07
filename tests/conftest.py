@@ -209,17 +209,6 @@ class FakeNexaCloud:
         self._pending.setdefault(serial, {})[field] = copy.deepcopy(value)
         self.data(serial)[field] = copy.deepcopy(value)
 
-    def push_merge(self, serial: str, changes: dict[str, Any]) -> None:
-        """Simulate a root merge push, whose keys may be nested paths."""
-        for path, value in changes.items():
-            node = self.data(serial)
-            *parents, leaf = path.split("/")
-            for part in parents:
-                node = node.setdefault(part, {})
-            node[leaf] = value
-        callback = self.socket.callbacks[f"/devices/{serial}/data"]
-        callback(f"/devices/{serial}/data", "", changes, True)
-
     def push(self, serial: str, rel_path: str, value: Any) -> None:
         """Simulate the device pushing a change to one field."""
         if rel_path:

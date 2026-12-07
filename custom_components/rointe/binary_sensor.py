@@ -62,6 +62,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[RointeBinarySensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         value_fn=lambda device: device.heating,
+        supported_fn=lambda device: device.reports_heating,
     ),
     RointeBinarySensorEntityDescription(
         key="connected",

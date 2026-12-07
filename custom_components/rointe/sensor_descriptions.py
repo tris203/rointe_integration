@@ -53,8 +53,7 @@ def _get_heating_status(device: RointeDevice) -> str:
         return "off"
     if device.heating:
         return "heating"
-    # V3 radiators report status_warming 2 whether or not they heat, so 2
-    # alone does not mean heating; device.heating already covers it.
+    # device.heating covers status_warming 2.
     return "maintaining" if device.status_warming == 1 else "idle"
 
 
@@ -162,6 +161,7 @@ SENSOR_DESCRIPTIONS = [
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         value_fn=lambda radiator: _get_effective_power(radiator),
+        supported_fn=lambda radiator: radiator.reports_heating,
         last_reset_fn=lambda radiator: None,
     ),
     # Nominal power
@@ -184,6 +184,7 @@ SENSOR_DESCRIPTIONS = [
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         value_fn=lambda radiator: _get_heating_status(radiator),
+        supported_fn=lambda radiator: radiator.reports_heating,
         last_reset_fn=lambda radiator: None,
     ),
     # Schedule status (comfort/eco/off)

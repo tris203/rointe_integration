@@ -135,12 +135,13 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
         return HVACMode.HEAT
 
     @property
-    def hvac_action(self) -> HVACAction:
+    def hvac_action(self) -> HVACAction | None:
         """Return the current HVAC action."""
         if not self._radiator.power:
             return HVACAction.OFF
-
-        return HVACAction.HEATING if self._radiator.heating else HVACAction.IDLE
+        if (heating := self._radiator.heating) is None:
+            return None
+        return HVACAction.HEATING if heating else HVACAction.IDLE
 
     @property
     def preset_mode(self) -> str | None:

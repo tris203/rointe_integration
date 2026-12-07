@@ -400,20 +400,29 @@ class RointeDevice:
         return self.power and self.room_temperature < self.get_effective_target_temperature()
 
     @property
-    def heating(self) -> bool:
-        """Return True if the device is actively heating.
+    def reports_heating(self) -> bool:
+        """Return True if the device reports when its element is on.
+
+        v3 firmware keeps status_warming at 2 whatever it is doing. Its hourly
+        energy shows it heating while the room is at the target and idle while
+        the room is below it, so no reading tells when it heats.
+        """
+        return self.product_version != "v3"
+
+    @property
+    def heating(self) -> bool | None:
+        """Return True if the element is on, or None if the device cannot tell.
 
         Based on status_warming: 0=off, 1=maintaining, 2=active heating.
         On v2 firmware hourly energy readings rise only while this reports 2.
-        v3 firmware keeps reporting 2 while its surface temperature falls, so
-        infer heating from the room temperature there. The max power timer
-        (boost) runs the element while status_warming still reports 1.
-        Underfloor thermostats report 1 while drawing their full rated power.
+        The max power timer (boost) runs the element while status_warming
+        still reports 1. Underfloor thermostats report 1 while drawing their
+        full rated power.
         """
+        if not self.reports_heating:
+            return None
         if self.power and self.timer_mode:
             return True
-        if self.product_version == "v3":
-            return self.heating_demand
         if self.type == "therm":
             return self.power and self.status_warming >= 1
         return self.power and self.status_warming == 2

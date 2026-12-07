@@ -72,12 +72,11 @@ async def test_diagnostics_serialise(hass, integration):
     assert decoded["decoded"]["level"] == "eco"
 
 
-async def test_unload_closes_the_socket_and_removes_services(hass, integration, cloud):
+async def test_unload_closes_the_socket(hass, integration, cloud):
     assert await hass.config_entries.async_unload(integration.entry_id)
     await hass.async_block_till_done()
     assert cloud.socket.closed
     assert DOMAIN not in hass.data
-    assert not hass.services.has_service(DOMAIN, "activate_boost")
     assert state(hass, "climate", RADIATOR_V2).state == "unavailable"
 
 

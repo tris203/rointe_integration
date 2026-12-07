@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 import pytest
+import voluptuous as vol
 
 from custom_components.rointe.const import DOMAIN
 
@@ -41,3 +42,29 @@ async def test_set_schedule(hass, integration, cloud):
         blocking=True,
     )
     assert cloud.writes[-1] == (TOWEL_V2, {"schedule": week})
+
+
+async def test_set_schedule_rejects_an_invalid_day(hass, integration, cloud):
+    entity_id = state(hass, "climate", TOWEL_V2).entity_id
+    writes = len(cloud.writes)
+    with pytest.raises(vol.Invalid, match="day 0"):
+        await hass.services.async_call(
+            DOMAIN,
+            "set_schedule",
+            {"entity_id": entity_id, "schedule": {"0": "CX" + "E" * 22}},
+            blocking=True,
+        )
+    assert len(cloud.writes) == writes
+
+
+async def test_services_stay_registered_without_an_installation(
+    hass, integration, cloud
+):
+    entity_id = state(hass, "climate", TOWEL_V2).entity_id
+    assert await hass.config_entries.async_unload(integration.entry_id)
+    await hass.async_block_till_done()
+    writes = len(cloud.writes)
+    await hass.services.async_call(
+        DOMAIN, "deactivate_boost", {"entity_id": entity_id}, blocking=True
+    )
+    assert len(cloud.writes) == writes

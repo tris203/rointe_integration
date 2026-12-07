@@ -7,7 +7,12 @@ from .rointesdk.rointe_api import ApiResponse, RointeAPI
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     API_TYPE_AUTO,
@@ -21,7 +26,15 @@ from .const import (
 )
 from .coordinator import RointeDataUpdateCoordinator
 from .device_manager import RointeDeviceManager
-from .services import async_setup_services, async_unload_services
+from .services import async_setup_services
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the services, available while any installation is set up."""
+    async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -59,10 +72,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await rointe_coordinator.async_config_entry_first_refresh()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = rointe_coordinator
 
-    # Set up services (only once)
-    if not hass.services.has_service(DOMAIN, "activate_boost"):
-        await async_setup_services(hass)
-
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     _async_remove_stale_entities(hass, entry, rointe_coordinator)
     return True
@@ -76,7 +85,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.async_add_executor_job(coordinator.rointe_api.close)
     if not hass.data[DOMAIN]:
         hass.data.pop(DOMAIN)
-        async_unload_services(hass)
     return True
 
 

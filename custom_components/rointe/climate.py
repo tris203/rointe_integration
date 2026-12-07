@@ -139,6 +139,22 @@ class RointeHaClimate(RointeEntity, ClimateEntity):
         """Set new target hvac mode."""
         await self.device_manager.async_set_hvac_mode(self.device, hvac_mode.value)
 
+    async def async_activate_boost(
+        self, duration: int, temperature: float | None = None
+    ) -> None:
+        """Run the max power timer (the activate_boost service)."""
+        await self.device_manager.async_start_boost(self.device, duration, temperature)
+
+    async def async_deactivate_boost(self) -> None:
+        """Stop the max power timer (the deactivate_boost service)."""
+        await self.device_manager.async_cancel_boost(self.device)
+
+    async def async_set_schedule(self, schedule: dict[str, str]) -> None:
+        """Write the weekly schedule (the set_schedule service)."""
+        await self.device_manager.async_write_settings(
+            self.device, {"schedule": schedule}
+        )
+
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Run boost, or hold a level's temperature in manual mode."""
         if preset_mode == PRESET_BOOST:

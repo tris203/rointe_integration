@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from .rointesdk.rointe_api import ApiResponse, RointeAPI
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import (
@@ -24,7 +23,7 @@ from .const import (
     LOGGER,
     PLATFORMS,
 )
-from .coordinator import RointeDataUpdateCoordinator
+from .coordinator import RointeConfigEntry, RointeDataUpdateCoordinator
 from .device_manager import RointeDeviceManager
 from .services import async_setup_services
 
@@ -37,7 +36,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: RointeConfigEntry) -> bool:
     """Set up Rointe Heaters from a config entry."""
 
     api_type = entry.options.get(CONF_API_TYPE, entry.data.get(CONF_API_TYPE))
@@ -70,26 +69,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     rointe_coordinator = RointeDataUpdateCoordinator(hass, entry, rointe_device_manager)
 
     await rointe_coordinator.async_config_entry_first_refresh()
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = rointe_coordinator
+    entry.runtime_data = rointe_coordinator
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     _async_remove_stale_entities(hass, entry, rointe_coordinator)
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: RointeConfigEntry) -> bool:
     """Unload a config entry and close its connection to the cloud."""
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
-    coordinator: RointeDataUpdateCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
-    await hass.async_add_executor_job(coordinator.rointe_api.close)
-    if not hass.data[DOMAIN]:
-        hass.data.pop(DOMAIN)
+    await hass.async_add_executor_job(entry.runtime_data.rointe_api.close)
     return True
 
 
 def _async_remove_stale_entities(
-    hass: HomeAssistant, entry: ConfigEntry, coordinator: RointeDataUpdateCoordinator
+    hass: HomeAssistant, entry: RointeConfigEntry, coordinator: RointeDataUpdateCoordinator
 ) -> None:
     """Remove entities this version no longer provides for a reporting device.
 

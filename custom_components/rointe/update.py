@@ -9,13 +9,11 @@ from homeassistant.components.update import (
     UpdateEntity,
     UpdateEntityDescription,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
-from .coordinator import RointeDataUpdateCoordinator
+from .coordinator import RointeConfigEntry, RointeDataUpdateCoordinator
 from .entity import RointeEntity, RointeEntityDescription, async_add_device_entities
 from .rointesdk.device import RointeDevice
 
@@ -35,11 +33,11 @@ UPDATE_DESCRIPTION = RointeUpdateEntityDescription(
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: RointeConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the firmware update entities from the config entry."""
-    coordinator: RointeDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     # Nexa accounts have no firmware catalogue, so the entity would stay unknown.
     async_add_device_entities(
         coordinator,

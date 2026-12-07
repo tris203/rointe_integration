@@ -7,13 +7,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
-from .coordinator import RointeDataUpdateCoordinator
+from .coordinator import RointeConfigEntry
 from .entity import RointeEntity, RointeEntityDescription, async_add_described_entities
 from .rointesdk.device import RointeDevice
 
@@ -103,11 +101,11 @@ SWITCH_DESCRIPTIONS: tuple[RointeSwitchEntityDescription, ...] = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: RointeConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Rointe switches from a config entry."""
-    coordinator: RointeDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     async_add_described_entities(
         coordinator, async_add_entities, RointeSwitch, SWITCH_DESCRIPTIONS
     )

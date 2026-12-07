@@ -167,7 +167,7 @@ async def test_manual_preset_survives_a_refresh(hass, integration, cloud):
     # Nexa reports status "none" for manual setpoints; the level is matched
     # from the setpoint.
     await _call(hass, "set_preset_mode", RADIATOR_V2, preset_mode="eco")
-    await hass.data["rointe"][integration.entry_id].async_refresh()
+    await integration.runtime_data.async_refresh()
     await hass.async_block_till_done()
     entity = climate(hass, RADIATOR_V2)
     assert entity.state == "heat"

@@ -47,7 +47,7 @@ async def test_failed_write_raises_and_keeps_state(hass, integration, cloud):
 
 async def test_device_added_later_gets_its_entities(hass, integration, cloud):
     cloud.add_device("SERIAL-RADIATOR-NEW", "radiator_v2", "Study")
-    await hass.data[DOMAIN][integration.entry_id].async_refresh()
+    await integration.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert entity_keys(hass, integration.entry_id, "SERIAL-RADIATOR-NEW") == entity_keys(
         hass, integration.entry_id, RADIATOR_V2
@@ -58,7 +58,7 @@ async def test_unreadable_installation_marks_entities_unavailable(
     hass, integration, cloud
 ):
     cloud.installation = None
-    await hass.data[DOMAIN][integration.entry_id].async_refresh()
+    await integration.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert state(hass, "climate", RADIATOR_V2).state == "unavailable"
 
@@ -76,12 +76,12 @@ async def test_unload_closes_the_socket(hass, integration, cloud):
     assert await hass.config_entries.async_unload(integration.entry_id)
     await hass.async_block_till_done()
     assert cloud.socket.closed
-    assert DOMAIN not in hass.data
+    assert not hasattr(integration, "runtime_data")
     assert state(hass, "climate", RADIATOR_V2).state == "unavailable"
 
 
 async def test_options_change_reloads_the_entry(hass, integration, cloud):
-    coordinator = hass.data[DOMAIN][integration.entry_id]
+    coordinator = integration.runtime_data
     flow = await hass.config_entries.options.async_init(integration.entry_id)
     await hass.config_entries.options.async_configure(
         flow["flow_id"], {CONF_API_TYPE: "nexa"}
@@ -89,7 +89,7 @@ async def test_options_change_reloads_the_entry(hass, integration, cloud):
     await hass.async_block_till_done()
     assert integration.options == {CONF_API_TYPE: "nexa"}
     assert cloud.socket.closed
-    assert hass.data[DOMAIN][integration.entry_id] is not coordinator
+    assert integration.runtime_data is not coordinator
     assert hass.services.has_service(DOMAIN, "activate_boost")
     assert state(hass, "climate", RADIATOR_V2).state == "auto"
 
@@ -130,7 +130,7 @@ async def _set_temperature(hass, serial: str, temperature: float) -> None:
 
 
 async def test_writes_to_a_device_apply_in_order(hass, integration):
-    manager = hass.data[DOMAIN][integration.entry_id].device_manager
+    manager = integration.runtime_data.device_manager
     device = manager.rointe_devices[device_id(RADIATOR_V2)]
     first_may_finish = threading.Event()
 
@@ -156,7 +156,7 @@ async def test_writes_to_a_device_apply_in_order(hass, integration):
 async def test_firmware_entity_appears_once_the_catalogue_arrives(
     hass, integration
 ):
-    coordinator = hass.data[DOMAIN][integration.entry_id]
+    coordinator = integration.runtime_data
     device = coordinator.devices[device_id(RADIATOR_V2)]
     registry = er.async_get(hass)
     unique_id = f"{device.id}-fw_update_available"
@@ -171,7 +171,7 @@ async def test_a_poll_read_before_a_write_keeps_the_write(hass, integration, clo
     # The poll reads the device, then waits on the statistics while the write
     # lands; its older reading must not replace the written state.
     cloud.statistics_gate = threading.Event()
-    coordinator = hass.data[DOMAIN][integration.entry_id]
+    coordinator = integration.runtime_data
     poll = hass.async_create_task(coordinator.async_refresh())
     await asyncio.sleep(0.1)
     await _set_temperature(hass, RADIATOR_V2, 21)
@@ -211,7 +211,7 @@ async def test_firmware_entities_are_orphans_only_without_a_catalogue(
 ):
     # Nexa has no firmware catalogue; on Connect the catalogue request may
     # just have failed.
-    coordinator = hass.data[DOMAIN][integration.entry_id]
+    coordinator = integration.runtime_data
     device = coordinator.devices[device_id(RADIATOR_V2)]
     registry = er.async_get(hass)
     entry = registry.async_get_or_create(

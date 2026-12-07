@@ -12,14 +12,12 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
-from .coordinator import RointeDataUpdateCoordinator
+from .coordinator import RointeConfigEntry, RointeDataUpdateCoordinator
 from .entity import RointeEntity, RointeEntityDescription, async_add_device_entities
 from .rointesdk.device import RointeDevice
 from .rointesdk.model import Level
@@ -39,10 +37,10 @@ CLIMATE_DESCRIPTION = RointeEntityDescription(key="climate", name=None)
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: RointeConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     """Set up the radiator climate entity from the config entry."""
-    coordinator: RointeDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     async_add_device_entities(
         coordinator,
         async_add_entities,

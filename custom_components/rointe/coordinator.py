@@ -26,7 +26,7 @@ class RointeDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RointeDevice]]
     def __init__(
         self,
         hass: HomeAssistant,
-        config_entry: ConfigEntry,
+        config_entry: RointeConfigEntry,
         device_manager: RointeDeviceManager,
     ) -> None:
         """Initialize Rointe data updater."""
@@ -68,6 +68,9 @@ class RointeDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RointeDevice]]
         await self.device_manager.async_subscribe()
 
         return devices
+
+
+type RointeConfigEntry = ConfigEntry[RointeDataUpdateCoordinator]
 
 
 @callback

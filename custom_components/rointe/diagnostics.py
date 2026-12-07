@@ -6,7 +6,6 @@ from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntry
 
@@ -18,7 +17,7 @@ from .const import (
     CONF_USERNAME,
     DOMAIN,
 )
-from .coordinator import RointeDataUpdateCoordinator
+from .coordinator import RointeConfigEntry
 from .rointesdk.device import RointeDevice
 
 TO_REDACT = {
@@ -86,10 +85,10 @@ def _device_diagnostics(device: RointeDevice) -> dict[str, Any]:
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: RointeConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for the installation."""
-    coordinator: RointeDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     return {
         "entry": async_redact_data(
             {"data": dict(entry.data), "options": dict(entry.options)}, TO_REDACT
@@ -113,10 +112,10 @@ async def async_get_config_entry_diagnostics(
 
 
 async def async_get_device_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry, device: DeviceEntry
+    hass: HomeAssistant, entry: RointeConfigEntry, device: DeviceEntry
 ) -> dict[str, Any]:
     """Return diagnostics for one radiator."""
-    coordinator: RointeDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     api = API_TYPE_NEXA if coordinator.rointe_api.use_nexa_ws else API_TYPE_ROINTE
     for domain, device_id in device.identifiers:
         if domain == DOMAIN and (

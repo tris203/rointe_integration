@@ -9,7 +9,7 @@ import pytest
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
 
-from custom_components.rointe.const import CONF_PASSWORD, DOMAIN
+from custom_components.rointe.const import CONF_PASSWORD
 from custom_components.rointe.rointesdk import rointe_api
 from custom_components.rointe.rointesdk.rointe_api import (
     CREDENTIALS_REJECTED,
@@ -63,7 +63,7 @@ async def test_unreachable_cloud_retries_without_asking(hass, cloud):
 
 
 async def test_credentials_rejected_later_ask_for_the_password(hass, integration, cloud):
-    coordinator = hass.data[DOMAIN][integration.entry_id]
+    coordinator = integration.runtime_data
     coordinator.rointe_api.auth_token = None
     cloud.login_error = CREDENTIALS_REJECTED
     with patch.object(RointeAPI, "_refresh_token", lambda _api: False):
@@ -92,7 +92,7 @@ async def test_reauth_of_a_loaded_entry_reloads_it_once(hass, integration, cloud
 async def test_recovered_authentication_clears_a_rejection(hass, integration, cloud):
     # A rejected re-login followed by a working token refresh: a later outage
     # retries instead of asking for the password.
-    coordinator = hass.data[DOMAIN][integration.entry_id]
+    coordinator = integration.runtime_data
     api = coordinator.rointe_api
     api.auth_token = None
     cloud.login_error = CREDENTIALS_REJECTED

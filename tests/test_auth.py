@@ -71,6 +71,23 @@ async def test_credentials_rejected_later_ask_for_the_password(hass, integration
     assert _reauth_flows(hass, integration)
 
 
+async def test_reauth_of_a_loaded_entry_reloads_it_once(hass, integration, cloud):
+    integration.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    [flow] = _reauth_flows(hass, integration)
+    reload = hass.config_entries.async_reload
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=reload
+    ) as reloads:
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {CONF_PASSWORD: "new-secret"}
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful"
+    assert reloads.call_count == 1
+    assert integration.state is config_entries.ConfigEntryState.LOADED
+
+
 async def test_recovered_authentication_clears_a_rejection(hass, integration, cloud):
     # A rejected re-login followed by a working token refresh: a later outage
     # retries instead of asking for the password.

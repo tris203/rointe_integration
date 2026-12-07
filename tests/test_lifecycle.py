@@ -83,10 +83,12 @@ async def test_unload_closes_the_socket_and_removes_services(hass, integration, 
 
 async def test_options_change_reloads_the_entry(hass, integration, cloud):
     coordinator = hass.data[DOMAIN][integration.entry_id]
-    hass.config_entries.async_update_entry(
-        integration, options={CONF_API_TYPE: "nexa"}
+    flow = await hass.config_entries.options.async_init(integration.entry_id)
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"], {CONF_API_TYPE: "nexa"}
     )
     await hass.async_block_till_done()
+    assert integration.options == {CONF_API_TYPE: "nexa"}
     assert cloud.socket.closed
     assert hass.data[DOMAIN][integration.entry_id] is not coordinator
     assert hass.services.has_service(DOMAIN, "activate_boost")

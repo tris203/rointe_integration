@@ -9,7 +9,7 @@ from .rointesdk.rointe_api import RointeAPI
 import voluptuous as vol
 
 from homeassistant import config_entries
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.config_entries import ConfigFlowResult
 import homeassistant.helpers.config_validation as cv
 
 from .const import (
@@ -49,7 +49,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Step: User credentials validation."""
 
         if user_input is None:
@@ -103,7 +103,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_installation(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Select the installation."""
         if not user_input:
             return self.async_show_form(
@@ -137,19 +137,18 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_create_entry(
             title=self.step_user_installations[user_input[CONF_INSTALLATION]],
-            description="Rointe",
             data=user_data,
         )
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Ask for the password again after Rointe rejected it."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Check the new password, then store it and reload the entry."""
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
@@ -182,24 +181,23 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         config_entry: config_entries.ConfigEntry,
     ) -> config_entries.OptionsFlow:
         """Create the options flow."""
-        return OptionsFlowHandler(config_entry)
+        return OptionsFlowHandler()
 
 
-class OptionsFlowHandler(config_entries.OptionsFlow):
-    """Handle options flow for Rointe Heaters."""
+class OptionsFlowHandler(config_entries.OptionsFlowWithReload):
+    """Handle options flow for Rointe Heaters.
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        """Options flow init."""
-        self._config_entry = config_entry
+    Options choose the API, so a change reloads the entry.
+    """
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Manage the options."""
         if user_input is None:
-            current_api_type = self._config_entry.options.get(
+            current_api_type = self.config_entry.options.get(
                 CONF_API_TYPE,
-                self._config_entry.data.get(CONF_API_TYPE, API_TYPE_AUTO),
+                self.config_entry.data.get(CONF_API_TYPE, API_TYPE_AUTO),
             )
             return self.async_show_form(
                 step_id="init",

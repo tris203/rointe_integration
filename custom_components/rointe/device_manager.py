@@ -528,18 +528,27 @@ class RointeDeviceManager:
         setting does in the Rointe app. A field pushed after the cloud
         confirmed it keeps the pushed value, which is newer, and the devices
         are read again because the push may have changed only part of it.
-        Raises HomeAssistantError if a write fails.
+        Raises HomeAssistantError if a write fails, after reading the devices
+        again, since the cloud may have stored part of the change.
         """
         lock = self._write_locks.setdefault(device.id, asyncio.Lock())
+        failure: HomeAssistantError | None = None
+        conflicted = False
         async with lock:
-            conflicted = False
-            if end_boost and device.timer_mode:
-                conflicted = await self._async_write_locked(
-                    device, "stop boost", self.rointe_api.cancel_boost
+            try:
+                if end_boost and device.timer_mode:
+                    conflicted = await self._async_write_locked(
+                        device, "stop boost", self.rointe_api.cancel_boost
+                    )
+                conflicted |= await self._async_write_locked(
+                    device, action, write, *args
                 )
-            conflicted |= await self._async_write_locked(device, action, write, *args)
-        if conflicted and self.request_refresh is not None:
+            except HomeAssistantError as err:
+                failure = err
+        if (failure or conflicted) and self.request_refresh is not None:
             await self.request_refresh()
+        if failure is not None:
+            raise failure
 
     async def _async_write_locked(
         self,

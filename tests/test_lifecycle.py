@@ -13,6 +13,7 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+from custom_components.rointe import _async_remove_stale_entities
 from custom_components.rointe.const import CONF_API_TYPE, DOMAIN
 from custom_components.rointe.diagnostics import async_get_config_entry_diagnostics
 from custom_components.rointe.rointesdk.dto import StoredFields
@@ -249,3 +250,38 @@ async def test_a_setting_queued_behind_boost_still_ends_it(hass, integration, cl
     climate = state(hass, "climate", TOWEL_V2)
     assert climate.attributes["preset_mode"] != "boost"
     assert climate.attributes["temperature"] == 21
+
+
+async def test_a_partly_failed_write_shows_what_the_cloud_stored(
+    hass, integration, cloud
+):
+    # The temperature is stored, then the cloud stops answering.
+    _on_store(cloud, RADIATOR_V2, "temp", lambda: setattr(cloud.socket, "unreachable", True))
+    with pytest.raises(HomeAssistantError):
+        await _set_temperature(hass, RADIATOR_V2, 21)
+    await hass.async_block_till_done()
+    device = hass.data[DOMAIN][integration.entry_id].devices[device_id(RADIATOR_V2)]
+    assert device.temp == cloud.data(RADIATOR_V2)["temp"] == 21
+
+
+@pytest.mark.parametrize(("nexa", "kept"), [(True, False), (False, True)])
+async def test_firmware_entities_are_orphans_only_without_a_catalogue(
+    hass, integration, nexa, kept
+):
+    # Nexa has no firmware catalogue; on Connect the catalogue request may
+    # just have failed.
+    coordinator = hass.data[DOMAIN][integration.entry_id]
+    device = coordinator.devices[device_id(RADIATOR_V2)]
+    registry = er.async_get(hass)
+    entry = registry.async_get_or_create(
+        "update",
+        DOMAIN,
+        f"{device.id}-fw_update_available",
+        config_entry=integration,
+        device_id=dr.async_get(hass)
+        .async_get_device_by_identifier((DOMAIN, device.id), integration.entry_id)
+        .id,
+    )
+    coordinator.rointe_api.use_nexa_ws = nexa
+    _async_remove_stale_entities(hass, integration, coordinator)
+    assert (registry.async_get(entry.entity_id) is not None) is kept

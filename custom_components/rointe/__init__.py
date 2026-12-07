@@ -104,8 +104,11 @@ def _async_remove_stale_entities(
         if hass.states.get(e.entity_id) is not None
     }
     for entity_entry in entries:
-        # Firmware update entities are no longer created without a catalogue.
-        firmware_orphan = entity_entry.unique_id.endswith("-fw_update_available")
+        # Nexa has no firmware catalogue, so its firmware entities are not
+        # created. On Connect a failed catalogue request leaves them alone.
+        firmware_orphan = coordinator.rointe_api.use_nexa_ws and (
+            entity_entry.unique_id.endswith("-fw_update_available")
+        )
         if (
             entity_entry.disabled_by
             or hass.states.get(entity_entry.entity_id) is not None

@@ -42,8 +42,8 @@ def test_heat_reports_the_fields_of_both_patches():
         {"temp": device.comfort_temp},
         {"mode": "manual", "power": True, "status": "none"},
     ]
-    assert result.data["temp"] == device.comfort_temp
-    assert result.data["mode"] == "manual"
+    assert result.data.values["temp"] == device.comfort_temp
+    assert result.data.values["mode"] == "manual"
 
 
 def test_a_failed_first_patch_stops_the_change():

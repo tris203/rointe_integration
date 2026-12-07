@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+import time
+from unittest.mock import patch
 
 import pytest
 
@@ -11,9 +15,11 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from custom_components.rointe.const import CONF_API_TYPE, DOMAIN
 from custom_components.rointe.diagnostics import async_get_config_entry_diagnostics
+from custom_components.rointe.rointesdk.dto import StoredFields
+from custom_components.rointe.rointesdk.rointe_api import ApiResponse
 
 from .conftest import async_setup_integration, device_id
-from .helpers import ALL_DEVICES, RADIATOR_V2, entity_id, entity_keys, state
+from .helpers import ALL_DEVICES, RADIATOR_V2, TOWEL_V2, entity_id, entity_keys, state
 from .test_entities import COMMON
 
 
@@ -102,27 +108,95 @@ async def test_unknown_product_follows_its_schedule(hass, cloud):
     assert climate.attributes["temperature"] == data["eco"]
 
 
-async def test_write_keeps_a_value_pushed_while_it_was_in_flight(
-    hass, integration, cloud
-):
+def _on_store(cloud, serial: str, field: str, then) -> None:
+    """Run then() once the cloud has stored and confirmed a device field."""
     store = cloud.socket._on_set
 
-    def store_then_another_app_changes_it(path: str, value):
+    def on_set(path: str, value) -> None:
         store(path, value)
-        if path.endswith(f"{RADIATOR_V2}/data/temp"):
-            cloud.push(RADIATOR_V2, "temp", 23.0)
+        if path.endswith(f"{serial}/data/{field}"):
+            then()
 
-    cloud.socket._on_set = store_then_another_app_changes_it
-    entity_id = state(hass, "climate", RADIATOR_V2).entity_id
+    cloud.socket._on_set = on_set
+
+
+async def _set_temperature(hass, serial: str, temperature: float) -> None:
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {"entity_id": entity_id, "temperature": 21},
+        {"entity_id": state(hass, "climate", serial).entity_id, "temperature": temperature},
         blocking=True,
     )
+
+
+async def test_a_push_after_a_field_is_written_wins(hass, integration, cloud):
+    # Another app sets 23 after the cloud confirmed our 21.
+    _on_store(cloud, RADIATOR_V2, "mode", lambda: cloud.push(RADIATOR_V2, "temp", 23.0))
+    await _set_temperature(hass, RADIATOR_V2, 21)
     climate = state(hass, "climate", RADIATOR_V2)
     assert climate.attributes["temperature"] == 23.0
     assert climate.state == "heat"
+
+
+async def test_a_push_before_a_field_is_written_loses(hass, integration, cloud):
+    # Fields are written one at a time: a push of the old mode between the
+    # temperature and the mode is older than the mode written after it.
+    _on_store(cloud, RADIATOR_V2, "temp", lambda: cloud.push(RADIATOR_V2, "mode", 1))
+    await _set_temperature(hass, RADIATOR_V2, 21)
+    assert cloud.data(RADIATOR_V2)["mode"] == 0
+    climate = state(hass, "climate", RADIATOR_V2)
+    assert climate.state == "heat"
+    assert climate.attributes["temperature"] == 21
+
+
+async def test_a_nested_merge_push_after_a_write_wins(hass, integration, cloud):
+    frost = "O" * 24
+    _on_store(
+        cloud,
+        TOWEL_V2,
+        "last_sync_datetime_app",
+        lambda: cloud.push_merge(TOWEL_V2, {"schedule/0": frost}),
+    )
+    week = {str(day): "C" * 24 for day in range(7)}
+    await hass.services.async_call(
+        DOMAIN,
+        "set_schedule",
+        {"entity_id": state(hass, "climate", TOWEL_V2).entity_id, "schedule": week},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    # The push changed part of the written schedule, so the device is read again.
+    device = hass.data[DOMAIN][integration.entry_id].devices[device_id(TOWEL_V2)]
+    assert device.schedule == cloud.data(TOWEL_V2)["schedule"]
+    assert device.schedule["0"] == frost
+    assert device.schedule["1"] == "C" * 24
+
+
+async def test_writes_to_a_device_apply_in_order(hass, integration):
+    manager = hass.data[DOMAIN][integration.entry_id].device_manager
+    device = manager.rointe_devices[device_id(RADIATOR_V2)]
+    first_may_finish = threading.Event()
+
+    def write_settings(_device, fields):
+        if fields["silence_mode"] is False:
+            first_may_finish.wait(5)
+        stored = StoredFields()
+        for name, value in fields.items():
+            stored.add(name, value, time.monotonic())
+        return ApiResponse(True, stored, None)
+
+    with patch.object(manager.rointe_api, "write_settings", write_settings):
+        first = hass.async_create_task(
+            manager.async_write_settings(device, {"silence_mode": False})
+        )
+        await asyncio.sleep(0.05)
+        second = hass.async_create_task(
+            manager.async_write_settings(device, {"silence_mode": True})
+        )
+        await asyncio.sleep(0.05)
+        first_may_finish.set()
+        await asyncio.gather(first, second)
+    assert device.silence_mode is True
 
 
 async def test_firmware_entity_appears_once_the_catalogue_arrives(

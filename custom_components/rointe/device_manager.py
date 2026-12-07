@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import copy
 from datetime import datetime
 from functools import partial
+import time
 from typing import Any
 
 from .rointesdk.device import RointeDevice
-from .rointesdk.dto import EnergyConsumptionData
+from .rointesdk.dto import EnergyConsumptionData, StoredFields
 from .rointesdk.model import PRODUCTS, DeviceProfile, Level, product_profile
 from .rointesdk.rointe_api import ApiResponse, RointeAPI
 
@@ -108,10 +109,13 @@ class RointeDeviceManager:
         self._subscribed: set[str] = set()
         # Runs on the event loop after a pushed or written change.
         self.on_change: Callable[[], None] | None = None
-        # Counts pushes; device_id -> field -> count at its latest push. A
-        # write leaves alone fields pushed while it was in flight.
-        self._push_count = 0
-        self._pushed_fields: dict[str, dict[str, int]] = {}
+        # Reads every device again, when a write and a push conflict.
+        self.request_refresh: Callable[[], Awaitable[None]] | None = None
+        # device_id -> top-level field ("*" for the whole payload) -> when
+        # its latest push arrived, as time.monotonic().
+        self._pushed_at: dict[str, dict[str, float]] = {}
+        # Writes to one device run one at a time, so results apply in order.
+        self._write_locks: dict[str, asyncio.Lock] = {}
         # device_id -> {"count": pushes applied, "last": ISO time}; diagnostics.
         self.push_stats: dict[str, dict[str, Any]] = {}
 
@@ -134,25 +138,30 @@ class RointeDeviceManager:
     ) -> None:
         """Hand a push from the socket thread to the event loop."""
         self.hass.loop.call_soon_threadsafe(
-            self._apply_push, device_id, rel_path, data, is_merge
+            self._apply_push, device_id, rel_path, data, is_merge, time.monotonic()
         )
 
     def _apply_push(
-        self, device_id: str, rel_path: str, data: Any, is_merge: bool
+        self,
+        device_id: str,
+        rel_path: str,
+        data: Any,
+        is_merge: bool,
+        arrived: float,
     ) -> None:
         """Apply a pushed change to the device's last payload."""
         device = self.rointe_devices.get(device_id)
         if device is None or not self._apply_change(device, rel_path, data, is_merge):
             return
-        self._push_count += 1
-        pushed = self._pushed_fields.setdefault(device_id, {})
+        pushed = self._pushed_at.setdefault(device_id, {})
         if rel_path:
-            pushed[rel_path.split("/")[0]] = self._push_count
+            fields = {rel_path.split("/")[0]}
         elif is_merge and isinstance(data, dict):
-            pushed.update(dict.fromkeys(data, self._push_count))
+            fields = {key.strip("/").split("/")[0] for key in data}
         else:
             # The whole payload was replaced.
-            pushed["*"] = self._push_count
+            fields = {"*"}
+        pushed.update(dict.fromkeys(fields, arrived))
         stats = self.push_stats.setdefault(device_id, {"count": 0})
         stats["count"] += 1
         stats["last"] = datetime.now().isoformat()
@@ -497,26 +506,41 @@ class RointeDeviceManager:
     ) -> None:
         """Run a write and apply the fields it stored to the device.
 
-        Fields a push changed while the write was in flight keep the pushed
-        value, which is newer. Raises HomeAssistantError if the write fails.
+        A field pushed after the cloud confirmed it keeps the pushed value,
+        which is newer, and the devices are read again because the push may
+        have changed only part of it. Raises HomeAssistantError if the write
+        fails.
         """
-        started = self._push_count
-        result: ApiResponse = await self.hass.async_add_executor_job(
-            write, device, *args
-        )
-        if not result.success:
-            raise HomeAssistantError(
-                f"Failed to {action} on {device.name}: "
-                f"{result.error_message or 'no response'}"
+        lock = self._write_locks.setdefault(device.id, asyncio.Lock())
+        async with lock:
+            result: ApiResponse = await self.hass.async_add_executor_job(
+                write, device, *args
             )
-        pushed = self._pushed_fields.get(device.id, {})
-        stored = {
+            if not result.success:
+                raise HomeAssistantError(
+                    f"Failed to {action} on {device.name}: "
+                    f"{result.error_message or 'no response'}"
+                )
+            conflicted = self._apply_stored(device, result.data)
+        if conflicted and self.request_refresh is not None:
+            await self.request_refresh()
+
+    def _apply_stored(self, device: RointeDevice, stored: StoredFields) -> bool:
+        """Apply written fields that no later push has changed.
+
+        Returns True if a later push changed a written field.
+        """
+        pushed = self._pushed_at.get(device.id, {})
+        never = float("-inf")
+        newer = {
             field: value
-            for field, value in (result.data or {}).items()
-            if max(pushed.get(field, 0), pushed.get("*", 0)) <= started
+            for field, value in stored.values.items()
+            if max(pushed.get(field, never), pushed.get("*", never))
+            <= stored.confirmed_at[field]
         }
-        if stored:
-            self._apply_change(device, "", stored, is_merge=True)
+        if newer:
+            self._apply_change(device, "", newer, is_merge=True)
+        return len(newer) < len(stored.values)
 
 
 def _as_stored(device: RointeDevice, field: str, value: Any) -> Any:

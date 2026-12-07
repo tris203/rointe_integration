@@ -13,7 +13,7 @@ import requests
 from requests.exceptions import RequestException
 
 from .device import RointeDevice, ScheduleMode
-from .dto import EnergyConsumptionData
+from .dto import EnergyConsumptionData, StoredFields
 from .energy import allocate_energy
 from .nexa_ws import NexaWebSocket
 from .settings import (
@@ -1014,14 +1014,14 @@ class RointeAPI:
     ) -> ApiResponse:
         """Send patches in order, stopping at the first failure.
 
-        On success the response data holds every field stored.
+        On success the response data holds the StoredFields of every patch.
         """
-        stored: Dict[str, Any] = {}
+        stored = StoredFields()
         for body in bodies:
             response = self._send_patch_request(url, params, body)
             if not response.success:
                 return response
-            stored.update(response.data or {})
+            stored.extend(response.data)
         return ApiResponse(True, stored, None)
 
     def _send_patch_request(
@@ -1052,7 +1052,12 @@ class RointeAPI:
         if response.status_code != 200:
             return ApiResponse(False, None, None)
 
-        return ApiResponse(True, body, None)
+        confirmed_at = time.monotonic()
+        return ApiResponse(
+            True,
+            StoredFields(dict(body), dict.fromkeys(body, confirmed_at)),
+            None,
+        )
 
     def _nexa_authenticated_get(
         self, url: str
@@ -1445,7 +1450,7 @@ class RointeAPI:
     ) -> ApiResponse:
         """Write data to Firebase via WebSocket (Nexa).
 
-        On success the response data holds the fields as stored.
+        On success the response data holds the StoredFields.
         """
 
         if not self._ensure_valid_auth():
@@ -1478,13 +1483,14 @@ class RointeAPI:
         )
 
         if not fields_to_write:
-            return ApiResponse(True, {}, None)
+            return ApiResponse(True, StoredFields(), None)
 
         # Always include a sync timestamp so the radiator knows this is a fresh command
         fields_to_write.append(
             ("last_sync_datetime_app", round(datetime.now().timestamp() * 1000))
         )
 
+        stored = StoredFields()
         for field, value in fields_to_write:
             response = nexa_ws.request(
                 "p", {"p": f"/devices/{device_id}/data/{field}", "d": value}
@@ -1506,8 +1512,9 @@ class RointeAPI:
                     self._force_nexa_reauth()
                     return self._write_via_websocket(device_id, data, _retry=False)
                 return ApiResponse(False, None, "Permission denied after re-auth")
+            stored.add(field, value, time.monotonic())
 
-        return ApiResponse(True, dict(fields_to_write), None)
+        return ApiResponse(True, stored, None)
 
     def _get_nexa_device_key(self, device: RointeDevice) -> str:
         """Resolve the Nexa device key for Firebase paths."""

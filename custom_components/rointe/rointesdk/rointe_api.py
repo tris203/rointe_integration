@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import namedtuple
 import json
 import logging
+import threading
 import time
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
@@ -94,6 +95,8 @@ class RointeAPI:
         self._nexa_ws: Optional[NexaWebSocket] = None
         # The last login failed because the cloud refused the credentials.
         self.credentials_rejected = False
+        # Logins share the credential fields, so one runs at a time.
+        self._auth_lock = threading.Lock()
 
     def initialize_authentication(self) -> ApiResponse:
         """
@@ -143,21 +146,28 @@ class RointeAPI:
         return self.auth_token is not None and self.refresh_token is not None
 
     def _ensure_valid_auth(self) -> bool:
-        """Ensure there is a valid authentication token present."""
+        """Ensure there is a valid authentication token present.
 
-        now = datetime.now()
+        Calls from several threads wait for one refresh or login, then use
+        its token.
+        """
 
-        if not self.auth_token or (
-            self.auth_token_expire_date and self.auth_token_expire_date < now
-        ):
-            if not self._refresh_token():
-                LOGGER.warning("Token refresh failed, attempting full re-authentication")
-                if not self._re_authenticate():
-                    return False
+        with self._auth_lock:
+            now = datetime.now()
 
-        # Authentication works, so an earlier rejection no longer applies.
-        self.credentials_rejected = False
-        return True
+            if not self.auth_token or (
+                self.auth_token_expire_date and self.auth_token_expire_date < now
+            ):
+                if not self._refresh_token():
+                    LOGGER.warning(
+                        "Token refresh failed, attempting full re-authentication"
+                    )
+                    if not self._re_authenticate():
+                        return False
+
+            # Authentication works, so an earlier rejection no longer applies.
+            self.credentials_rejected = False
+            return True
 
     def _re_authenticate(self) -> bool:
         """Attempt a full re-authentication using stored credentials.

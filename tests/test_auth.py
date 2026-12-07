@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from unittest.mock import patch
 
 import pytest
@@ -110,6 +111,42 @@ async def test_recovered_authentication_clears_a_rejection(hass, integration, cl
     await hass.async_block_till_done()
     assert not _reauth_flows(hass, integration)
     assert integration.state is config_entries.ConfigEntryState.LOADED
+
+
+def test_concurrent_calls_share_one_login(cloud):
+    # Logins clear the shared credentials when they finish, so a second login
+    # running alongside the first would send none.
+    api = RointeAPI("user@example.com", "secret", api_type="nexa")
+    assert api.initialize_authentication().success
+    api.auth_token = None
+    first_login_started = threading.Event()
+    release_login = threading.Event()
+    logins = []
+
+    def login(_api):
+        logins.append((_api.username, _api.password))
+        first_login_started.set()
+        release_login.wait(5)
+        return cloud.login()
+
+    results = []
+    with (
+        patch.object(RointeAPI, "_refresh_token", lambda _api: False),
+        patch.object(RointeAPI, "_login_user", login),
+    ):
+        threads = [
+            threading.Thread(target=lambda: results.append(api._ensure_valid_auth()))
+            for _ in range(2)
+        ]
+        threads[0].start()
+        assert first_login_started.wait(5)
+        threads[1].start()
+        threads[1].join(0.2)
+        release_login.set()
+        for thread in threads:
+            thread.join(5)
+    assert results == [True, True]
+    assert logins == [("user@example.com", "secret")]
 
 
 @pytest.mark.parametrize(

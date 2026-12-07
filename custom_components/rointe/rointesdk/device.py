@@ -383,9 +383,18 @@ class RointeDevice:
             return None
 
     @property
+    def room_temperature(self) -> float:
+        """Return the reading configured as the room temperature.
+
+        Thermostats installed outside the room they heat are set to use the
+        floor probe, the only sensor in that room.
+        """
+        return self.temp_floor if self.use_floor_probe else self.temp_probe
+
+    @property
     def heating_demand(self) -> bool:
         """Infer heat demand from power and the current setpoint."""
-        return self.power and self.temp_probe < self.get_effective_target_temperature()
+        return self.power and self.room_temperature < self.get_effective_target_temperature()
 
     @property
     def heating(self) -> bool:

@@ -104,8 +104,8 @@ class RointeHaClimate(RointeRadiatorEntity, ClimateEntity):
 
     @property
     def native_current_temperature(self) -> float:
-        """Get current temperature (Probe)."""
-        return self._radiator.temp_probe
+        """Get the configured room temperature (air or floor probe)."""
+        return self._radiator.room_temperature
 
     @property
     def max_temp(self) -> float:

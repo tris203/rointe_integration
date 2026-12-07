@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import pytest
 
+from custom_components.rointe.sensor import SENSOR_DESCRIPTIONS
+
+from .conftest import device_id
+
 from .helpers import (
     RADIATOR_V2,
     RADIATOR_V3,
@@ -152,3 +156,24 @@ async def test_surface_limit_writes_half_degrees(hass, integration, cloud) -> No
     )
     assert cloud.writes[-1] == (RADIATOR_V3, {"surface_probe_enabled": True})
     assert hass.states.get(switch.entity_id).state == "on"
+
+
+async def test_schedule_status_is_an_enum(hass, integration) -> None:
+    sensor = state(hass, "sensor", RADIATOR_V2, "schedule_status")
+    assert sensor.state == "eco"
+    assert sensor.attributes["device_class"] == "enum"
+    assert sensor.attributes["options"] == ["comfort", "eco", "off"]
+
+
+async def test_status_sensors_report_only_their_options(hass, integration, cloud) -> None:
+    # An enum sensor fails to write a state outside its options.
+    enums = [d for d in SENSOR_DESCRIPTIONS if d.options]
+    assert {d.key for d in enums} == {"heating_status", "schedule_status"}
+    for power in (2, 1):
+        for serial in (RADIATOR_V2, RADIATOR_V3, TOWEL_V2, THERM_FLOOR, THERM_AIR):
+            cloud.push(serial, "power", power)
+            await hass.async_block_till_done()
+            device = integration.runtime_data.devices[device_id(serial)]
+            for description in enums:
+                if description.supported_fn(device):
+                    assert description.value_fn(device) in [*description.options, None]

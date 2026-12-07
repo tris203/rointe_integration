@@ -98,6 +98,10 @@ async def async_get_config_entry_diagnostics(
         ),
         "subscribed": sorted(coordinator.device_manager._subscribed),
         "push_stats": coordinator.device_manager.push_stats,
+        # Per-device energy is estimated from this installation snapshot.
+        "energy_statistics": async_redact_data(
+            coordinator.rointe_api._nexa_installation_energy or {}, TO_REDACT
+        ),
         # The manager retains the latest readings for existing and unavailable devices.
         "devices": {
             device_id: _device_diagnostics(device)

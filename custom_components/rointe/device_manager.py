@@ -116,6 +116,9 @@ class RointeDeviceManager:
         self._pushed_at: dict[str, dict[str, float]] = {}
         # Writes to one device run one at a time, so results apply in order.
         self._write_locks: dict[str, asyncio.Lock] = {}
+        # device_id -> when a push or write last changed it, as time.monotonic().
+        # A refresh that read the device before then keeps the newer state.
+        self._changed_at: dict[str, float] = {}
         # device_id -> {"count": pushes applied, "last": ISO time}; diagnostics.
         self.push_stats: dict[str, dict[str, Any]] = {}
 
@@ -187,6 +190,7 @@ class RointeDeviceManager:
             device.energy_data,
             device.latest_firmware_version,
         )
+        self._changed_at[device.id] = time.monotonic()
         if self.on_change is not None:
             self.on_change()
         return True
@@ -206,6 +210,7 @@ class RointeDeviceManager:
         """
 
         LOGGER.debug("Device manager updating")
+        read_started = time.monotonic()
 
         installation_devices_response: ApiResponse = (
             await self.hass.async_add_executor_job(
@@ -288,7 +293,11 @@ class RointeDeviceManager:
             )
 
             new_device = await self._process_api_data(
-                base_data_response, device_id, energy_data_response, firmware_map
+                base_data_response,
+                device_id,
+                energy_data_response,
+                firmware_map,
+                read_started,
             )
 
             if new_device:
@@ -332,6 +341,7 @@ class RointeDeviceManager:
         device_id: str,
         energy_data_response: ApiResponse | None,
         firmware_map: dict[DeviceProfile, dict[str, str] | None] | None,
+        read_started: float,
     ) -> RointeDevice | None:
         """Process the data related to a single device."""
 
@@ -378,7 +388,9 @@ class RointeDeviceManager:
         else:
             latest_fw = None
 
-        return self._add_or_update_device(base_data, energy_data, device_id, latest_fw)
+        return self._add_or_update_device(
+            base_data, energy_data, device_id, latest_fw, read_started
+        )
 
     def _add_or_update_device(
         self,
@@ -386,10 +398,13 @@ class RointeDeviceManager:
         energy_stats: EnergyConsumptionData,
         device_id: str,
         latest_fw: str | None,
+        read_started: float,
     ) -> RointeDevice:
         """Process a device from the API and add or update it.
 
-        Return the device if it's new or None if it's an existing one.
+        An existing device changed by a push or write after the read began
+        keeps that newer state. Return the device if it's new or None if it's
+        an existing one.
         """
 
         device_data_data = device_data.get("data", None)
@@ -406,7 +421,11 @@ class RointeDeviceManager:
                 LOGGER.debug("Restoring device %s", target_device.name)
                 target_device.hass_available = True
 
-            target_device.update_data(device_data, energy_stats, latest_fw)
+            if self._changed_at.get(device_id, float("-inf")) > read_started:
+                target_device.energy_data = energy_stats
+                target_device.latest_firmware_version = latest_fw
+            else:
+                target_device.update_data(device_data, energy_stats, latest_fw)
 
             LOGGER.debug(
                 "Updating existing device [%s]",
@@ -444,29 +463,32 @@ class RointeDeviceManager:
         self, device: RointeDevice, temperature: float
     ) -> None:
         """Hold a temperature in manual mode, to the nearest half degree."""
-        await self._async_end_boost(device)
         await self._async_write(
             device,
             "set the temperature",
             self.rointe_api.set_device_temp,
             round(temperature * 2) / 2,
+            end_boost=True,
         )
 
     async def async_set_hvac_mode(self, device: RointeDevice, mode: str) -> None:
         """Turn the device off, or run it manually (heat) or on its schedule (auto)."""
-        await self._async_end_boost(device)
         await self._async_write(
-            device, f"set the mode to {mode}", self.rointe_api.set_device_mode, mode
+            device,
+            f"set the mode to {mode}",
+            self.rointe_api.set_device_mode,
+            mode,
+            end_boost=True,
         )
 
     async def async_set_level(self, device: RointeDevice, level: Level) -> None:
         """Hold a level's temperature in manual mode."""
-        await self._async_end_boost(device)
         await self._async_write(
             device,
             f"set the level to {level.value}",
             self.rointe_api.set_device_preset,
             level.value,
+            end_boost=True,
         )
 
     async def async_start_boost(
@@ -492,38 +514,53 @@ class RointeDeviceManager:
             {field: _as_stored(device, field, value) for field, value in fields.items()},
         )
 
-    async def _async_end_boost(self, device: RointeDevice) -> None:
-        """End a running boost, as any other setting does in the Rointe app."""
-        if device.timer_mode:
-            await self.async_cancel_boost(device)
-
     async def _async_write(
         self,
         device: RointeDevice,
         action: str,
         write: Callable[..., ApiResponse],
         *args: Any,
+        end_boost: bool = False,
     ) -> None:
         """Run a write and apply the fields it stored to the device.
 
-        A field pushed after the cloud confirmed it keeps the pushed value,
-        which is newer, and the devices are read again because the push may
-        have changed only part of it. Raises HomeAssistantError if the write
-        fails.
+        With end_boost, a running boost is stopped first, as any other
+        setting does in the Rointe app. A field pushed after the cloud
+        confirmed it keeps the pushed value, which is newer, and the devices
+        are read again because the push may have changed only part of it.
+        Raises HomeAssistantError if a write fails.
         """
         lock = self._write_locks.setdefault(device.id, asyncio.Lock())
         async with lock:
-            result: ApiResponse = await self.hass.async_add_executor_job(
-                write, device, *args
-            )
-            if not result.success:
-                raise HomeAssistantError(
-                    f"Failed to {action} on {device.name}: "
-                    f"{result.error_message or 'no response'}"
+            conflicted = False
+            if end_boost and device.timer_mode:
+                conflicted = await self._async_write_locked(
+                    device, "stop boost", self.rointe_api.cancel_boost
                 )
-            conflicted = self._apply_stored(device, result.data)
+            conflicted |= await self._async_write_locked(device, action, write, *args)
         if conflicted and self.request_refresh is not None:
             await self.request_refresh()
+
+    async def _async_write_locked(
+        self,
+        device: RointeDevice,
+        action: str,
+        write: Callable[..., ApiResponse],
+        *args: Any,
+    ) -> bool:
+        """Run one write while holding the device's lock.
+
+        Returns True if a later push changed a written field.
+        """
+        result: ApiResponse = await self.hass.async_add_executor_job(
+            write, device, *args
+        )
+        if not result.success:
+            raise HomeAssistantError(
+                f"Failed to {action} on {device.name}: "
+                f"{result.error_message or 'no response'}"
+            )
+        return self._apply_stored(device, result.data)
 
     def _apply_stored(self, device: RointeDevice, stored: StoredFields) -> bool:
         """Apply written fields that no later push has changed.

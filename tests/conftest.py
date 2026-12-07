@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from datetime import datetime, timedelta
 import json
+import threading
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -133,6 +134,8 @@ class FakeNexaCloud:
         }
         # (serial, fields) for each write, as stored.
         self.writes: list[tuple[str, dict[str, Any]]] = []
+        # Set to an Event to hold statistics responses until it is set.
+        self.statistics_gate: threading.Event | None = None
         self._pending: dict[str, dict[str, Any]] = {}
         self.socket = FakeSocket(self._set)
 
@@ -180,6 +183,8 @@ class FakeNexaCloud:
 
     def http_get(self, url: str, *args, **kwargs) -> FakeResponse:
         if url == rointe_api.NEXA_STATISTICS_URL:
+            if self.statistics_gate is not None:
+                self.statistics_gate.wait(5)
             return FakeResponse({"data": copy.deepcopy(self.statistics)})
         return FakeResponse({}, 404)
 

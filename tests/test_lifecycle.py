@@ -19,7 +19,7 @@ from custom_components.rointe.rointesdk.dto import StoredFields
 from custom_components.rointe.rointesdk.rointe_api import ApiResponse
 
 from .conftest import async_setup_integration, device_id
-from .helpers import ALL_DEVICES, RADIATOR_V2, TOWEL_V2, entity_id, entity_keys, state
+from .helpers import ALL_DEVICES, RADIATOR_V2, TOWEL_V2, entity_keys, state
 from .test_entities import COMMON
 
 
@@ -204,10 +204,48 @@ async def test_firmware_entity_appears_once_the_catalogue_arrives(
 ):
     coordinator = hass.data[DOMAIN][integration.entry_id]
     device = coordinator.devices[device_id(RADIATOR_V2)]
-    assert not entity_id(hass, "update", RADIATOR_V2, None)
+    registry = er.async_get(hass)
+    unique_id = f"{device.id}-fw_update_available"
+    assert not registry.async_get_entity_id("update", DOMAIN, unique_id)
     device.latest_firmware_version = "9.0"
     coordinator.async_update_listeners()
     await hass.async_block_till_done()
-    assert er.async_get(hass).async_get_entity_id(
-        "update", DOMAIN, f"{device.id}-fw_update_available"
+    assert registry.async_get_entity_id("update", DOMAIN, unique_id)
+
+
+async def test_a_poll_read_before_a_write_keeps_the_write(hass, integration, cloud):
+    # The poll reads the device, then waits on the statistics while the write
+    # lands; its older reading must not replace the written state.
+    cloud.statistics_gate = threading.Event()
+    coordinator = hass.data[DOMAIN][integration.entry_id]
+    poll = hass.async_create_task(coordinator.async_refresh())
+    await asyncio.sleep(0.1)
+    await _set_temperature(hass, RADIATOR_V2, 21)
+    cloud.statistics_gate.set()
+    await poll
+    climate = state(hass, "climate", RADIATOR_V2)
+    assert climate.state == "heat"
+    assert climate.attributes["temperature"] == 21
+
+
+async def test_a_setting_queued_behind_boost_still_ends_it(hass, integration, cloud):
+    boost_may_finish = threading.Event()
+    _on_store(cloud, TOWEL_V2, "timer_mode", lambda: boost_may_finish.wait(5))
+    entity_id = state(hass, "climate", TOWEL_V2).entity_id
+    boost = hass.async_create_task(
+        hass.services.async_call(
+            "climate",
+            "set_preset_mode",
+            {"entity_id": entity_id, "preset_mode": "boost"},
+            blocking=True,
+        )
     )
+    await asyncio.sleep(0.05)
+    setpoint = hass.async_create_task(_set_temperature(hass, TOWEL_V2, 21))
+    await asyncio.sleep(0.05)
+    boost_may_finish.set()
+    await asyncio.gather(boost, setpoint)
+    assert cloud.data(TOWEL_V2)["timer_mode"] is False
+    climate = state(hass, "climate", TOWEL_V2)
+    assert climate.attributes["preset_mode"] != "boost"
+    assert climate.attributes["temperature"] == 21

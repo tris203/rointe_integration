@@ -253,3 +253,12 @@ async def test_only_a_device_gone_from_the_installation_can_be_deleted(
     gone = registry_device(TOWEL_V2)
     assert await async_remove_config_entry_device(hass, integration, gone)
     assert device_id(TOWEL_V2) not in integration.runtime_data.device_manager.rointe_devices
+
+
+async def test_no_device_can_be_deleted_while_unloaded(hass, integration, cloud):
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, device_id(TOWEL_V2)), integration.entry_id
+    )
+    assert await hass.config_entries.async_unload(integration.entry_id)
+    await hass.async_block_till_done()
+    assert not await async_remove_config_entry_device(hass, integration, device)

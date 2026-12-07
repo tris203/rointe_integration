@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .rointesdk.rointe_api import ApiResponse, RointeAPI
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import (
@@ -90,8 +91,11 @@ async def async_remove_config_entry_device(
     """Let a device be deleted once the installation no longer lists it.
 
     A device deleted this way comes back after a reload if it is installed
-    again.
+    again. While the entry is not loaded the listing is unknown, so nothing
+    can be deleted.
     """
+    if entry.state is not ConfigEntryState.LOADED:
+        return False
     manager = entry.runtime_data.device_manager
     rointe_ids = {
         rointe_id for domain, rointe_id in device_entry.identifiers if domain == DOMAIN

@@ -58,6 +58,15 @@ def _get_heating_status(device: RointeDevice) -> str:
     return "maintaining" if device.status_warming == 1 else "idle"
 
 
+def _get_target_temperature(device: RointeDevice) -> float | None:
+    """Return the target the climate entity shows: none while off."""
+    if not device.power:
+        return None
+    if device.timer_mode:
+        return device.timer_temp
+    return device.get_effective_target_temperature()
+
+
 def _get_effective_power(device: RointeDevice) -> float:
     """Estimate power from the device-reported heating state.
 
@@ -128,7 +137,7 @@ SENSOR_DESCRIPTIONS = [
         entity_registry_enabled_default=False,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda radiator: radiator.get_effective_target_temperature(),
+        value_fn=_get_target_temperature,
         last_reset_fn=lambda radiator: None,
     ),
     # Energy usage in kWh (for Energy Dashboard)

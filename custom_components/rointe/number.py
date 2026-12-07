@@ -90,7 +90,7 @@ NUMBER_DESCRIPTIONS: tuple[RointeNumberEntityDescription, ...] = (
     ),
     RointeNumberEntityDescription(
         key="max_temperature",
-        name="Maximum Temperature Limit",
+        name="User Mode Maximum Setpoint",
         icon="mdi:thermometer-chevron-up",
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=NumberDeviceClass.TEMPERATURE,
@@ -104,7 +104,7 @@ NUMBER_DESCRIPTIONS: tuple[RointeNumberEntityDescription, ...] = (
     ),
     RointeNumberEntityDescription(
         key="min_temperature",
-        name="Minimum Temperature Limit",
+        name="User Mode Minimum Setpoint",
         icon="mdi:thermometer-chevron-down",
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=NumberDeviceClass.TEMPERATURE,

@@ -71,6 +71,30 @@ async def test_credentials_rejected_later_ask_for_the_password(hass, integration
     assert _reauth_flows(hass, integration)
 
 
+async def test_recovered_authentication_clears_a_rejection(hass, integration, cloud):
+    # A rejected re-login followed by a working token refresh: a later outage
+    # retries instead of asking for the password.
+    coordinator = hass.data[DOMAIN][integration.entry_id]
+    api = coordinator.rointe_api
+    api.auth_token = None
+    cloud.login_error = CREDENTIALS_REJECTED
+    with patch.object(RointeAPI, "_refresh_token", lambda _api: False):
+        assert not await hass.async_add_executor_job(api._ensure_valid_auth)
+    assert api.credentials_rejected
+
+    def refresh(_api):
+        _api.auth_token = "token"
+        return True
+
+    with patch.object(RointeAPI, "_refresh_token", refresh):
+        assert await hass.async_add_executor_job(api._ensure_valid_auth)
+    cloud.installation = None
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert not _reauth_flows(hass, integration)
+    assert integration.state is config_entries.ConfigEntryState.LOADED
+
+
 @pytest.mark.parametrize(
     ("api_type", "legacy", "nexa", "rejected"),
     [

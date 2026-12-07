@@ -155,6 +155,8 @@ class RointeAPI:
                 if not self._re_authenticate():
                     return False
 
+        # Authentication works, so an earlier rejection no longer applies.
+        self.credentials_rejected = False
         return True
 
     def _re_authenticate(self) -> bool:

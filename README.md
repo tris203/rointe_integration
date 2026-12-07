@@ -187,6 +187,7 @@ Any other setting ends a running boost.
 |--------|-------------|
 | Window Detection | Turn open window detection on or off |
 | Silence Mode | Turn silence mode on or off (V3 radiators) |
+| Surface Temperature Limit | Stop the radiator surface going above the limit (V3 radiators) |
 | Lock Local Controls / Lock Remote Controls | Lock the device's buttons or the app |
 | Presence Detection | Turn presence detection on or off (if reported) |
 | Do Not Disturb | Turn do not disturb on or off |
@@ -200,6 +201,7 @@ Any other setting ends a running boost.
 | Comfort / Eco / Frost Protection Temperature | Temperature of each level |
 | User Mode Maximum / Minimum Setpoint | Setpoint limits while user mode is on |
 | Floor Temperature Limit | Highest floor temperature in automatic mode (thermostats) |
+| Surface Temperature Limit | Highest surface temperature, 40–90 °C, while the limit is on (V3 radiators) |
 
 Switches and numbers can only be changed on Nexa accounts.
 

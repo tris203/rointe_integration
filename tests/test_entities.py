@@ -66,7 +66,12 @@ FLOOR = {
         (
             RADIATOR_V3,
             COMMON
-            | {("sensor", "surface_temperature"), ("switch", "silence_mode")},
+            | {
+                ("sensor", "surface_temperature"),
+                ("switch", "silence_mode"),
+                ("switch", "surface_temperature_limit"),
+                ("number", "surface_temperature_limit"),
+            },
         ),
         (THERM_FLOOR, COMMON | HEATING | USER_MODE | FLOOR),
         (THERM_AIR, COMMON | HEATING | USER_MODE | FLOOR),
@@ -129,3 +134,21 @@ async def test_floor_limit_writes_whole_degrees(hass, integration, cloud) -> Non
     )
     assert cloud.writes[-1] == (THERM_FLOOR, {"tpfl": 24})
     assert hass.states.get(number.entity_id).state == "24"
+
+
+async def test_surface_limit_writes_half_degrees(hass, integration, cloud) -> None:
+    number = state(hass, "number", RADIATOR_V3, "surface_temperature_limit")
+    assert number.state == "43"
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": number.entity_id, "value": 42.5},
+        blocking=True,
+    )
+    assert cloud.writes[-1] == (RADIATOR_V3, {"tpsf": 42.5})
+    switch = state(hass, "switch", RADIATOR_V3, "surface_temperature_limit")
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch.entity_id}, blocking=True
+    )
+    assert cloud.writes[-1] == (RADIATOR_V3, {"surface_probe_enabled": True})
+    assert hass.states.get(switch.entity_id).state == "on"

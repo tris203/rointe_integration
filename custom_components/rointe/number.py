@@ -120,6 +120,22 @@ NUMBER_DESCRIPTIONS: tuple[RointeNumberEntityDescription, ...] = (
         supported_fn=lambda device: device.profile.floor_probe
         and "tpfl" in device.raw_data,
     ),
+    RointeNumberEntityDescription(
+        key="surface_temperature_limit",
+        name="Surface Temperature Limit",
+        icon="mdi:thermometer-alert",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_min_value=40,
+        native_max_value=90,
+        native_step=0.5,
+        mode=NumberMode.BOX,
+        field_name="tpsf",
+        value_fn=lambda device: device.raw_data.get("tpsf"),
+        # The limit applies while the Surface Temperature Limit switch is on.
+        supported_fn=lambda device: device.profile.surface_probe
+        and "tpsf" in device.raw_data,
+    ),
 )
 
 

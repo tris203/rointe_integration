@@ -46,6 +46,15 @@ SWITCH_DESCRIPTIONS: tuple[RointeSwitchEntityDescription, ...] = (
         supported_fn=lambda device: "silence_mode" in device.raw_data,
     ),
     RointeSwitchEntityDescription(
+        key="surface_temperature_limit",
+        name="Surface Temperature Limit",
+        icon="mdi:thermometer-alert",
+        field_name="surface_probe_enabled",
+        value_fn=lambda device: bool(device.raw_data.get("surface_probe_enabled")),
+        supported_fn=lambda device: device.profile.surface_probe
+        and "surface_probe_enabled" in device.raw_data,
+    ),
+    RointeSwitchEntityDescription(
         key="local_lock",
         name="Lock Local Controls",
         icon="mdi:lock",

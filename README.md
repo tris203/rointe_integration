@@ -244,7 +244,7 @@ To add your radiators to the Energy Dashboard:
 2. Click **Add Consumption**
 3. Select the Energy sensor of each device
 
-On Nexa accounts Rointe reports energy for the whole installation, split by room and by device type. Each device's Energy sensor is its share of the month to date: a device alone in its room or of its type gets that total, and devices that cannot be told apart share it evenly. The sensor starts again from zero each month.
+On Nexa accounts Rointe reports the month's energy for the whole installation, with a breakdown by room and by device type (radiators, towel rails, thermostats), but not by device. The integration works each device's share out from both breakdowns. For example, a towel rail and an underfloor thermostat in the same bathroom are told apart by the thermostats' total once the other rooms' thermostats are known. Only devices that still cannot be told apart, such as two radiators in one room, share their room's energy evenly. The sensor starts again from zero each month; the Energy Dashboard treats that as a meter reset.
 
 ## Troubleshooting
 

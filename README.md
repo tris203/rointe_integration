@@ -118,6 +118,8 @@ Devices not listed above get the entities every device has, without these readin
    - Enter your Rointe account password
    - Select your API type (Nexa or Legacy)
 
+If you later change your Rointe password, Home Assistant shows the integration as needing attention under **Settings** → **Devices & Services**. Choose **Reconfigure** and enter the new password. A network or cloud outage does not ask for the password; the integration keeps retrying instead.
+
 ### API Types
 
 | API Type | Description |

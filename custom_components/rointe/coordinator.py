@@ -8,6 +8,7 @@ from .rointesdk.device import RointeDevice
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -57,6 +58,8 @@ class RointeDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RointeDevice]]
 
         devices = await self.device_manager.update()
         if devices is None:
+            if self.rointe_api.credentials_rejected:
+                raise ConfigEntryAuthFailed("Rointe rejected the email or password")
             raise UpdateFailed("Unable to read the installation's devices")
 
         for device in devices.values():

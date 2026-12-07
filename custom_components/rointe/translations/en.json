@@ -1,11 +1,13 @@
 {
     "config": {
         "abort": {
-            "already_configured": "Device is already configured"
+            "already_configured": "Device is already configured",
+            "reauth_successful": "Re-authentication was successful"
         },
         "error": {
             "invalid_auth": "Invalid authentication",
-            "unable_get_installations": "An error occurred while retrieving installations"
+            "unable_get_installations": "An error occurred while retrieving installations",
+            "cannot_connect": "Failed to connect"
         },
         "step": {
             "user": {
@@ -15,6 +17,13 @@
                     "rointe_api_type": "API Type"
                 },
                 "title": "Fill in your Rointe Connect information"
+            },
+            "reauth_confirm": {
+                "title": "Re-enter your Rointe password",
+                "description": "Rointe rejected the password for {username}.",
+                "data": {
+                    "rointe_password": "Password"
+                }
             }
         }
     },

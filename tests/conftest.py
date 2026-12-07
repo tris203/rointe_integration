@@ -108,6 +108,8 @@ class FakeNexaCloud:
 
     def __init__(self) -> None:
         self.devices: dict[str, dict[str, Any]] = {}
+        # Set to an error message to fail every login with it.
+        self.login_error: str | None = None
         self.installation: dict[str, Any] = {
             "id": INSTALLATION_ID,
             "name": "Home",
@@ -162,6 +164,8 @@ class FakeNexaCloud:
     # Transport calls the integration makes.
 
     def login(self) -> ApiResponse:
+        if self.login_error is not None:
+            return ApiResponse(False, None, self.login_error)
         return ApiResponse(
             True,
             {
@@ -270,6 +274,13 @@ def cloud() -> FakeNexaCloud:
 
 async def async_setup_integration(hass: HomeAssistant) -> config_entries.ConfigEntry:
     """Add a config entry for the fake installation and set it up."""
+    entry = await async_add_entry(hass)
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    return entry
+
+
+async def async_add_entry(hass: HomeAssistant) -> config_entries.ConfigEntry:
+    """Add a config entry for the fake installation, whatever its setup does."""
     entry = config_entries.ConfigEntry(
         domain=DOMAIN,
         title="Home",
@@ -289,7 +300,6 @@ async def async_setup_integration(hass: HomeAssistant) -> config_entries.ConfigE
     )
     await hass.config_entries.async_add(entry)
     await hass.async_block_till_done()
-    assert entry.state is config_entries.ConfigEntryState.LOADED
     return entry
 
 

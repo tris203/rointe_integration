@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from .rointesdk.rointe_api import RointeAPI
@@ -21,6 +22,11 @@ from .const import (
     DOMAIN,
     LOGGER,
 )
+
+def _login_error(rointe_api: RointeAPI) -> str:
+    """Return the form error for a failed login."""
+    return "invalid_auth" if rointe_api.credentials_rejected else "cannot_connect"
+
 
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
@@ -68,7 +74,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_show_form(
                 step_id="user",
                 data_schema=STEP_USER_DATA_SCHEMA,
-                errors={"base": "invalid_auth"},
+                errors={"base": _login_error(rointe_api)},
             )
 
         installations_response = await self.hass.async_add_executor_job(
@@ -133,6 +139,42 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             title=self.step_user_installations[user_input[CONF_INSTALLATION]],
             description="Rointe",
             data=user_data,
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> FlowResult:
+        """Ask for the password again after Rointe rejected it."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Check the new password, then store it and reload the entry."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            rointe_api = RointeAPI(
+                entry.data[CONF_USERNAME],
+                user_input[CONF_PASSWORD],
+                api_type=entry.options.get(
+                    CONF_API_TYPE, entry.data.get(CONF_API_TYPE, API_TYPE_AUTO)
+                ),
+            )
+            login = await self.hass.async_add_executor_job(
+                rointe_api.initialize_authentication
+            )
+            if login.success and rointe_api.is_logged_in():
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]}
+                )
+            errors["base"] = _login_error(rointe_api)
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): cv.string}),
+            description_placeholders={"username": entry.data[CONF_USERNAME]},
+            errors=errors,
         )
 
     @staticmethod

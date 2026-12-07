@@ -8,14 +8,23 @@
           "rointe_password": "[%key:common::config_flow::data::password%]",
           "rointe_api_type": "API Type"
         }
+      },
+      "reauth_confirm": {
+        "title": "Re-enter your Rointe password",
+        "description": "Rointe rejected the password for {username}.",
+        "data": {
+          "rointe_password": "[%key:common::config_flow::data::password%]"
+        }
       }
     },
     "error": {
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-      "unable_get_installations": "An error occurred while retrieving installations"
+      "unable_get_installations": "An error occurred while retrieving installations",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
     },
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
     }
   },
   "options": {

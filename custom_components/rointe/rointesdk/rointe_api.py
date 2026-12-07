@@ -43,6 +43,16 @@ from .utils import build_update_map
 ApiResponse = namedtuple("ApiResponse", ["success", "data", "error_message"])
 LOGGER = logging.getLogger(__name__)
 
+# The error message of a login the cloud refused for the email or password.
+CREDENTIALS_REJECTED = "The email or password was rejected"
+# Firebase sign-in errors that mean the credentials are wrong.
+FIREBASE_CREDENTIAL_ERRORS = {
+    "EMAIL_NOT_FOUND",
+    "INVALID_PASSWORD",
+    "INVALID_LOGIN_CREDENTIALS",
+    "USER_DISABLED",
+}
+
 
 NEXA_DENIED_RETRY_SECONDS = 3600
 
@@ -82,6 +92,8 @@ class RointeAPI:
         self._nexa_auth_combo: Optional[tuple[str, str]] = None
         self._nexa_installation_energy: Optional[Dict[str, Any]] = None  # cached stats
         self._nexa_ws: Optional[NexaWebSocket] = None
+        # The last login failed because the cloud refused the credentials.
+        self.credentials_rejected = False
 
     def initialize_authentication(self) -> ApiResponse:
         """
@@ -91,6 +103,7 @@ class RointeAPI:
 
         LOGGER.debug("Initializing authentication (api_type=%s)", self.api_type)
         login_data: ApiResponse = self._login_user()
+        self.credentials_rejected = login_data.error_message == CREDENTIALS_REJECTED
 
         if not login_data.success:
             LOGGER.error("Authentication failed: %s", login_data.error_message)
@@ -164,6 +177,7 @@ class RointeAPI:
         self.password = self._stored_password
 
         login_data = self._login_user()
+        self.credentials_rejected = login_data.error_message == CREDENTIALS_REJECTED
 
         if not login_data.success:
             LOGGER.error("Re-authentication failed: %s", login_data.error_message)
@@ -248,7 +262,10 @@ class RointeAPI:
             return ApiResponse(False, None, f"Network error {e}")
 
         if response.status_code != 200:
+            legacy_rejected = _firebase_rejected_credentials(response)
             if self.api_type == "rointe":
+                if legacy_rejected:
+                    return ApiResponse(False, None, CREDENTIALS_REJECTED)
                 if response.status_code == 400:
                     return ApiResponse(
                         False,
@@ -264,6 +281,9 @@ class RointeAPI:
             )
             nexa_response = self._login_user_nexa()
             if nexa_response.success:
+                return nexa_response
+            # Rejected only when neither cloud knows the credentials.
+            if legacy_rejected and nexa_response.error_message == CREDENTIALS_REJECTED:
                 return nexa_response
             if response.status_code == 400:
                 return ApiResponse(
@@ -315,6 +335,8 @@ class RointeAPI:
 
         if response.status_code != 200:
             LOGGER.error("Nexa login failed: %s", response.status_code)
+            if _nexa_rejected_credentials(response):
+                return ApiResponse(False, None, CREDENTIALS_REJECTED)
             return ApiResponse(
                 False, None, f"Nexa login returned {response.status_code}"
             )
@@ -1566,3 +1588,25 @@ class RointeAPI:
             return None
 
         return data
+
+
+def _firebase_rejected_credentials(response) -> bool:
+    """Return True if a Firebase sign-in refused the email or password."""
+    try:
+        message = response.json()["error"]["message"]
+    except (KeyError, TypeError, ValueError):
+        return False
+    # Some errors carry a detail after the code, e.g. "USER_DISABLED : ...".
+    return str(message).split(" ")[0] in FIREBASE_CREDENTIAL_ERRORS
+
+
+def _nexa_rejected_credentials(response) -> bool:
+    """Return True if a Nexa login refused the email or password.
+
+    Nexa answers 418 for many errors, so the message tells them apart.
+    """
+    try:
+        message = response.json()["data"]["message"]
+    except (KeyError, TypeError, ValueError):
+        return False
+    return "incorrect username or password" in str(message).lower()

@@ -6,7 +6,7 @@ from .rointesdk.rointe_api import ApiResponse, RointeAPI
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import (
@@ -42,6 +42,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     if not login_result.success:
+        if rointe_api.credentials_rejected:
+            raise ConfigEntryAuthFailed("Rointe rejected the email or password")
         raise ConfigEntryNotReady("Unable to connect to the Rointe API")
 
     rointe_device_manager = RointeDeviceManager(

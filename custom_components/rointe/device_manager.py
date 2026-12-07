@@ -105,6 +105,8 @@ class RointeDeviceManager:
         self.auth_token_expire_date: datetime | None = None
 
         self.rointe_devices: dict[str, RointeDevice] = {}
+        # The device ids the installation listed at the last refresh.
+        self.installation_device_ids: set[str] = set()
         self._failing_devices: set[str] = set()
         self._subscribed: set[str] = set()
         # Runs on the event loop after a pushed or written change.
@@ -207,6 +209,7 @@ class RointeDeviceManager:
             return None
 
         user_device_ids: list[str] = installation_devices_response.data
+        self.installation_device_ids = set(user_device_ids)
 
         # device_id -> (base data future, energy data future)
         device_data_futures: dict[

@@ -84,6 +84,25 @@ async def async_unload_entry(hass: HomeAssistant, entry: RointeConfigEntry) -> b
     return True
 
 
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: RointeConfigEntry, device_entry: dr.DeviceEntry
+) -> bool:
+    """Let a device be deleted once the installation no longer lists it.
+
+    A device deleted this way comes back after a reload if it is installed
+    again.
+    """
+    manager = entry.runtime_data.device_manager
+    rointe_ids = {
+        rointe_id for domain, rointe_id in device_entry.identifiers if domain == DOMAIN
+    }
+    if rointe_ids & manager.installation_device_ids:
+        return False
+    for rointe_id in rointe_ids:
+        manager.rointe_devices.pop(rointe_id, None)
+    return True
+
+
 def _async_remove_stale_entities(
     hass: HomeAssistant, entry: RointeConfigEntry, coordinator: RointeDataUpdateCoordinator
 ) -> None:

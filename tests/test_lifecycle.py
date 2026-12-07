@@ -12,7 +12,10 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from custom_components.rointe import _async_remove_stale_entities
+from custom_components.rointe import (
+    _async_remove_stale_entities,
+    async_remove_config_entry_device,
+)
 from custom_components.rointe.const import CONF_API_TYPE, DOMAIN
 from custom_components.rointe.diagnostics import async_get_config_entry_diagnostics
 from custom_components.rointe.rointesdk.rointe_api import ApiResponse
@@ -226,3 +229,27 @@ async def test_firmware_entities_are_orphans_only_without_a_catalogue(
     coordinator.rointe_api.use_nexa_ws = nexa
     _async_remove_stale_entities(hass, integration, coordinator)
     assert (registry.async_get(entry.entity_id) is not None) is kept
+
+
+async def test_only_a_device_gone_from_the_installation_can_be_deleted(
+    hass, integration, cloud
+):
+    devices = dr.async_get(hass)
+
+    def registry_device(serial):
+        return devices.async_get_device_by_identifier(
+            (DOMAIN, device_id(serial)), integration.entry_id
+        )
+
+    listed = registry_device(RADIATOR_V2)
+    assert not await async_remove_config_entry_device(hass, integration, listed)
+
+    for zone in cloud.installation["zones"]:
+        zone["devices"] = [
+            d for d in zone["devices"] if d["serialNumber"] != TOWEL_V2
+        ]
+    await integration.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    gone = registry_device(TOWEL_V2)
+    assert await async_remove_config_entry_device(hass, integration, gone)
+    assert device_id(TOWEL_V2) not in integration.runtime_data.device_manager.rointe_devices

@@ -116,6 +116,21 @@ NUMBER_DESCRIPTIONS: tuple[RointeNumberEntityDescription, ...] = (
         value_fn=lambda device: device.um_min_temp,
         available_fn=lambda device: device.user_mode_supported(),
     ),
+    RointeNumberEntityDescription(
+        key="floor_temperature_limit",
+        name="Floor Temperature Limit",
+        icon="mdi:heating-coil",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_step=1,
+        mode=NumberMode.BOX,
+        field_name="tpfl",
+        value_fn=lambda device: device.raw_data.get("tpfl"),
+        available_fn=lambda device: device.type == "therm"
+        and "tpfl" in device.raw_data,
+        min_value_fn=lambda _: 15,
+        max_value_fn=lambda _: 40,
+    ),
 )
 
 

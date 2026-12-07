@@ -108,6 +108,10 @@ class RointeDeviceManager:
         self._subscribed: set[str] = set()
         # Runs on the event loop after a pushed or written change.
         self.on_change: Callable[[], None] | None = None
+        # Counts pushes; device_id -> field -> count at its latest push. A
+        # write leaves alone fields pushed while it was in flight.
+        self._push_count = 0
+        self._pushed_fields: dict[str, dict[str, int]] = {}
         # device_id -> {"count": pushes applied, "last": ISO time}; diagnostics.
         self.push_stats: dict[str, dict[str, Any]] = {}
 
@@ -140,6 +144,15 @@ class RointeDeviceManager:
         device = self.rointe_devices.get(device_id)
         if device is None or not self._apply_change(device, rel_path, data, is_merge):
             return
+        self._push_count += 1
+        pushed = self._pushed_fields.setdefault(device_id, {})
+        if rel_path:
+            pushed[rel_path.split("/")[0]] = self._push_count
+        elif is_merge and isinstance(data, dict):
+            pushed.update(dict.fromkeys(data, self._push_count))
+        else:
+            # The whole payload was replaced.
+            pushed["*"] = self._push_count
         stats = self.push_stats.setdefault(device_id, {"count": 0})
         stats["count"] += 1
         stats["last"] = datetime.now().isoformat()
@@ -484,8 +497,10 @@ class RointeDeviceManager:
     ) -> None:
         """Run a write and apply the fields it stored to the device.
 
-        Raises HomeAssistantError if the write fails.
+        Fields a push changed while the write was in flight keep the pushed
+        value, which is newer. Raises HomeAssistantError if the write fails.
         """
+        started = self._push_count
         result: ApiResponse = await self.hass.async_add_executor_job(
             write, device, *args
         )
@@ -494,8 +509,14 @@ class RointeDeviceManager:
                 f"Failed to {action} on {device.name}: "
                 f"{result.error_message or 'no response'}"
             )
-        if result.data:
-            self._apply_change(device, "", result.data, is_merge=True)
+        pushed = self._pushed_fields.get(device.id, {})
+        stored = {
+            field: value
+            for field, value in (result.data or {}).items()
+            if max(pushed.get(field, 0), pushed.get("*", 0)) <= started
+        }
+        if stored:
+            self._apply_change(device, "", stored, is_merge=True)
 
 
 def _as_stored(device: RointeDevice, field: str, value: Any) -> Any:

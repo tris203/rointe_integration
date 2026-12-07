@@ -81,14 +81,23 @@ def async_add_device_entities(
     async_add_entities: AddEntitiesCallback,
     entities_for: Callable[[RointeDevice], Iterable[Entity]],
 ) -> None:
-    """Add the entities of each device, including devices found later."""
+    """Add the entities of each device, including devices found later.
+
+    A device without entities is asked again on later refreshes, so an entity
+    that depends on data fetched with the devices appears once it arrives.
+    """
     added: set[str] = set()
 
     @callback
     def add_new_devices() -> None:
-        new = [device for device in coordinator.devices.values() if device.id not in added]
-        added.update(device.id for device in new)
-        if entities := [entity for device in new for entity in entities_for(device)]:
+        entities: list[Entity] = []
+        for device in coordinator.devices.values():
+            if device.id in added:
+                continue
+            if device_entities := list(entities_for(device)):
+                added.add(device.id)
+                entities.extend(device_entities)
+        if entities:
             async_add_entities(entities)
 
     add_new_devices()

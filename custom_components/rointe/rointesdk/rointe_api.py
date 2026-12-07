@@ -971,26 +971,22 @@ class RointeAPI:
                 body = {"power": False, "mode": "auto", "status": "off"}
                 return self._send_patch_request(url, args, body)
             else:
-                # When turning the device off, we need to set the temperature first.
-                set_mode_response = self._send_patch_request(url, args, {"temp": 20})
-
-                if not set_mode_response.success:
-                    return set_mode_response
-
-                # Then we can turn the device off.
-                body = {"power": False, "mode": "manual", "status": "off"}
-                return self._send_patch_request(url, args, body)
+                # When turning the device off, we need to set the temperature
+                # first, then we can turn the device off.
+                return self._send_patch_requests(
+                    url,
+                    args,
+                    {"temp": 20},
+                    {"power": False, "mode": "manual", "status": "off"},
+                )
 
         elif hvac_mode == "heat":
-            set_mode_response = self._send_patch_request(
-                url, args, {"temp": device.comfort_temp}
+            return self._send_patch_requests(
+                url,
+                args,
+                {"temp": device.comfort_temp},
+                {"mode": "manual", "power": True, "status": "none"},
             )
-
-            if not set_mode_response.success:
-                return set_mode_response
-
-            body = {"mode": "manual", "power": True, "status": "none"}
-            return self._send_patch_request(url, args, body)
 
         elif hvac_mode == "auto":
             current_mode: ScheduleMode = device.get_current_schedule_mode()
@@ -1006,19 +1002,27 @@ class RointeAPI:
             else:
                 body = {"temp": 20}
 
-            set_mode_response = self._send_patch_request(url, args, body)
-
-            if not set_mode_response.success:
-                return set_mode_response
-
             # and then set AUTO mode.
-            request_mode_status = self._send_patch_request(
-                url, args, {"mode": "auto", "power": True}
+            return self._send_patch_requests(
+                url, args, body, {"mode": "auto", "power": True}
             )
-
-            return request_mode_status
         else:
             return ApiResponse(False, None, f"Invalid HVAC Mode {hvac_mode}.")
+
+    def _send_patch_requests(
+        self, url: str, params: Dict[str, Any], *bodies: Dict[str, Any]
+    ) -> ApiResponse:
+        """Send patches in order, stopping at the first failure.
+
+        On success the response data holds every field stored.
+        """
+        stored: Dict[str, Any] = {}
+        for body in bodies:
+            response = self._send_patch_request(url, params, body)
+            if not response.success:
+                return response
+            stored.update(response.data or {})
+        return ApiResponse(True, stored, None)
 
     def _send_patch_request(
         self,

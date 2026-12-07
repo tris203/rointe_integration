@@ -31,33 +31,40 @@ The Nexa platform uses Firebase Realtime Database for device state synchronisati
 3. **State Synchronisation** - Device states (temperature, power, schedules) are synced automatically when they change
 4. **Command Dispatch** - When you adjust settings in Home Assistant, commands are sent to Firebase which pushes them to your devices
 
-**Schedule-Aware Temperature Display**: In AUTO mode, the integration reads the device's schedule to determine the current target temperature (Comfort/Eco/Off) based on the time of day, rather than relying on potentially stale cached values.
+**Schedule-Aware Temperature Display**: In AUTO mode, the target temperature is the comfort, eco or frost protection temperature of the level the device runs at. Most devices report that level, including when a room programme in the Nexa app drives them. Devices that do not report it (such as V3 radiators) follow their own schedule for the time of day.
 
 ### Legacy Platform (Older Devices)
 
 The Legacy platform uses traditional REST API polling:
 
 1. **Authentication** - OAuth-style authentication with Rointe's servers
-2. **Polling** - Device states are fetched periodically (configurable interval)
+2. **Polling** - Device states are fetched every 15 seconds
 3. **Commands** - Settings changes are sent via REST API calls
 
 ### Data Flow
 
 | Direction | Nexa | Legacy |
 |-----------|------|--------|
-| State updates | Real-time (WebSocket) | Polling (30-60s) |
+| State updates | Real-time (WebSocket), with a 60s refresh for energy | Polling (15s) |
 | Commands | Instant | Instant |
 | Schedule data | Synced from device | Synced from device |
 
-### Heating State Detection
+### What Each Device Reports
 
-The climate action and Heating binary sensor use the current room temperature and the active target to infer whether the radiator needs heat.
+Rointe firmware fills in some fields with fixed placeholders, so the integration only offers a reading on the devices known to report it:
 
-- **Heating**: Target temperature > Current temperature (and power is on)
-- **Idle**: Current temperature ≥ Target temperature
-- **Off**: Device power is off
+| Device | Heating state | Surface temperature | Floor temperature | User mode |
+|--------|---------------|---------------------|-------------------|-----------|
+| D-Series Radiator (V2) | Yes | No | No | Yes |
+| Radiator V3 | No | Yes | No | No |
+| Towel Rail (V2) | Yes | No | No | Yes |
+| Thermostat (CT2) | Yes | No | Yes | Yes |
 
-The Heating binary sensor follows this inferred demand. The device diagnostics include the original `status_warming` value for troubleshooting.
+**Heating state** comes from the device's `status_warming` field: the climate action shows heating while the element is on, idle while the device holds its temperature, and off while it is switched off. A boost always shows as heating. V3 radiator firmware reports the same value whatever it is doing, so its climate action is not shown and its Heating, Heating Status and Effective Power entities are not created.
+
+**Thermostats with a floor probe** regulate on the floor temperature only in manual (Heat) mode with the floor probe selected. In automatic mode they regulate on the air temperature and use the Floor Temperature Limit to stop the floor overheating. The climate entity's current temperature follows the probe the thermostat is regulating on.
+
+Devices not listed above get the entities every device has, without these readings, until they have been checked. The device diagnostics show which profile a device uses.
 
 ## Supported Devices
 
@@ -65,14 +72,15 @@ The Heating binary sensor follows this inferred demand. The device diagnostics i
 - Belize and Olympia Radiators (Nexa)
 - Series-D Towel Rails
 - Oval Towels (Nexa)
-- Thermostats
+- Thermostats (CT2)
+- V3 Radiators, with the readings their firmware reports (see [What Each Device Reports](#what-each-device-reports))
 
 ## Features
 
 - **Climate Control** - Set target temperatures, switch between heating modes
-- **Presets** - Use Eco, Comfort, or Manual modes
+- **Presets** - Hold the Eco, Comfort or Frost Protection temperature, or Boost for an hour
 - **Temperature Sensors** - Monitor current room temperature from each device
-- **Power Monitoring** - Track current power consumption and energy usage
+- **Energy Monitoring** - Track each device's energy use for the Energy Dashboard
 - **Firmware Updates** - Get notified when device firmware updates are available
 - **Schedule Support** - Works with the device's built-in scheduling system
 
@@ -126,8 +134,9 @@ eco and frost protection temperatures, temperature limits, and control locks.
 **Diagnostic** contains readings such as connectivity, heating status and
 Wi-Fi signal.
 
-The separate target temperature, heating, heating status, lock status, nominal
-power and Wi-Fi signal entities are disabled when first registered. Enable them
+The separate target temperature, heating, heating status, lock status,
+effective power, nominal power, Wi-Fi signal and firmware version entities are
+disabled when first registered. Enable them
 from the entity settings if you need them for a dashboard or automation.
 
 ### Climate
@@ -138,61 +147,92 @@ from the entity settings if you need them for a dashboard or automation.
 
 **Supported Features:**
 
-- Set target temperature
-- Switch HVAC modes (Heat, Off)
-- Select presets (Eco, Comfort, Manual)
+- Set target temperature (holds it in manual mode)
+- Switch HVAC modes: Auto (follow the schedule), Heat (manual) and Off
+- Select presets: Eco, Comfort and Ice (frost protection) hold that level's temperature in manual mode; Boost runs the device at its maximum for an hour (on devices that support it)
+
+Any other setting ends a running boost.
 
 ### Sensors
 
 | Entity | Description |
 |--------|-------------|
-| `sensor.{device_name}_temperature` | Current room temperature |
-| `sensor.{device_name}_power` | Current power consumption (W) |
-| `sensor.{device_name}_energy` | Total energy consumption (kWh) |
-| `sensor.{device_name}_effective_power` | Real-time power draw |
+| Current Temperature | Air temperature at the device |
+| Target Temperature | Temperature the device is heating to; unknown while off |
+| Energy | Energy used this month (kWh) |
+| Floor Temperature | Floor probe reading (thermostats) |
+| Surface Temperature | Radiator surface reading (V3 radiators) |
+| Effective Power | Rated power while the element is on, otherwise 0 (W) |
+| Nominal Power | Rated power (W) |
+| Heating Status | Off, idle, maintaining or heating |
+| Schedule Status | Level the schedule runs at in Auto mode |
+| WiFi Signal | Wi-Fi signal strength |
+| Boost End | When a running boost ends |
+| Firmware Version | Installed firmware |
 
 ### Binary Sensors
 
 | Entity | Description |
 |--------|-------------|
-| `binary_sensor.{device_name}_heating` | Whether the powered radiator is below its active target temperature |
-| `binary_sensor.{device_name}_window_open` | Window open detection (if supported) |
+| Heating | On while the element is on |
+| Boost | On while a boost runs |
+| Window Open | On while window detection sees an open window |
+| Connected | Whether the device is online |
+| Local Controls Locked / Remote Controls Locked | Lock status |
+| Pilot Wire Mode | Whether pilot wire control is active (if reported) |
 
 ### Switches
 
 | Entity | Description |
 |--------|-------------|
-| `switch.{device_name}_power` | Turn radiator on/off |
-| `switch.{device_name}_lock` | Child lock |
+| Window Detection | Turn open window detection on or off |
+| Silence Mode | Turn silence mode on or off |
+| Lock Local Controls / Lock Remote Controls | Lock the device's buttons or the app |
+| Presence Detection | Turn presence detection on or off (if reported) |
+| Do Not Disturb | Turn do not disturb on or off |
+| Frost Protection | Turn frost protection on or off |
+| User Mode | Cap the setpoints between the user mode limits |
+
+### Numbers
+
+| Entity | Description |
+|--------|-------------|
+| Comfort / Eco / Frost Protection Temperature | Temperature of each level |
+| User Mode Maximum / Minimum Setpoint | Setpoint limits while user mode is on |
+| Floor Temperature Limit | Highest floor temperature in automatic mode (thermostats) |
+
+Switches and numbers can only be changed on Nexa accounts.
 
 ### Update
 
 | Entity | Description |
 |--------|-------------|
-| `update.{device_name}_firmware` | Firmware update availability |
+| Update Available | Firmware update availability (Legacy accounts, whose cloud publishes a firmware catalogue) |
 
 ## Services
 
-The integration provides custom services for advanced control:
+All services target Rointe climate entities.
 
-### `rointe.set_preset`
+### `rointe.activate_boost`
 
-Set a specific preset mode on a device.
-
-| Parameter | Required | Description |
-|-----------|----------|-------------|
-| `entity_id` | Yes | Climate entity to control |
-| `preset` | Yes | Preset name (eco, comfort, manual) |
-
-### `rointe.set_temperature`
-
-Set the target temperature for a specific mode.
+Run the device at its maximum for a while. The device returns to its previous mode, including its schedule, when the boost ends.
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `entity_id` | Yes | Climate entity to control |
-| `temperature` | Yes | Target temperature |
-| `mode` | No | Mode to set temperature for |
+| `duration` | Yes | Minutes, 5 to 240 (default 60) |
+| `temperature` | No | Temperature during the boost, 15 to 30 °C (default: the user mode maximum, or 30) |
+
+### `rointe.deactivate_boost`
+
+End a running boost.
+
+### `rointe.set_schedule`
+
+Set the weekly schedule.
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `schedule` | Yes | Days `0` (Monday) to `6` (Sunday), each a 24-character string with one level per hour: `C` comfort, `E` eco, `O` frost protection |
 
 ## Energy Dashboard
 
@@ -202,7 +242,9 @@ To add your radiators to the Energy Dashboard:
 
 1. Go to **Settings** → **Dashboards** → **Energy**
 2. Click **Add Consumption**
-3. Select `sensor.{device_name}_energy` for each radiator
+3. Select the Energy sensor of each device
+
+On Nexa accounts Rointe reports energy for the whole installation, split by room and by device type. Each device's Energy sensor is its share of the month to date: a device alone in its room or of its type gets that total, and devices that cannot be told apart share it evenly. The sensor starts again from zero each month.
 
 ## Troubleshooting
 
@@ -224,7 +266,7 @@ To add your radiators to the Energy Dashboard:
 
 ### Download Diagnostics
 
-In Home Assistant, open **Settings → Devices & services**, select your Rointe device, and choose **Download diagnostics** from its three-dot menu. The snapshot shows which device fields Rointe supplied alongside the integration's calculated heating demand and target temperature. For an intermittent issue, capture one snapshot during the issue and another when the device is behaving as expected.
+In Home Assistant, open **Settings → Devices & services**, select your Rointe device, and choose **Download diagnostics** from its three-dot menu. The snapshot shows which device fields Rointe supplied alongside the profile the device uses and the level, target and room temperature the integration derived from them. For an intermittent issue, capture one snapshot during the issue and another when the device is behaving as expected.
 
 ### Debug Logging
 

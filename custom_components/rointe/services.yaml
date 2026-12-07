@@ -47,10 +47,10 @@ set_schedule:
     schedule:
       name: Schedule
       description: >
-        Weekly schedule as a dictionary with day numbers (0-6) as keys 
-        and 24-character strings as values. Each character represents an hour:
-        'C' = Comfort, 'E' = Eco, 'O' = Off.
+        Weekly schedule as a dictionary with day numbers (0 = Monday to 6 = Sunday)
+        as keys and 24-character strings as values. Each character represents an
+        hour: 'C' = Comfort, 'E' = Eco, 'O' = Frost protection.
       required: true
-      example: '{"0": "OOOCCCCCCCEEEECCCCCCOOO", "1": "OOOCCCCCCCEEEECCCCCCOOO"}'
+      example: '{"0": "OOOOOOCCCEEEEEEEEECCCCCO", "1": "OOOOOOCCCEEEEEEEEECCCCCO"}'
       selector:
         object:

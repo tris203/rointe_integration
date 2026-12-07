@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections import namedtuple
 import json
 import logging
-import threading
 import time
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
@@ -15,6 +14,7 @@ from requests.exceptions import RequestException
 
 from .device import RointeDevice, ScheduleMode
 from .dto import EnergyConsumptionData
+from .energy import allocate_energy
 from .nexa_ws import NexaWebSocket
 from .settings import (
     AUTH_ACCT_INFO_URL,
@@ -82,7 +82,6 @@ class RointeAPI:
         self._nexa_auth_combo: Optional[tuple[str, str]] = None
         self._nexa_device_zone_map: Dict[str, str] = {}  # device_serial -> zone_id
         self._nexa_installation_energy: Optional[Dict[str, Any]] = None  # cached stats
-        self._nexa_energy_lock = threading.Lock()
         self._nexa_ws: Optional[NexaWebSocket] = None
 
     def initialize_authentication(self) -> ApiResponse:
@@ -737,23 +736,11 @@ class RointeAPI:
 
         return ApiResponse(True, response.json(), None)
 
-    def get_latest_energy_stats(
-        self, device_id: str, installation_id: Optional[str] = None
-    ) -> ApiResponse:
-        """Retrieve the latest energy consumption values."""
+    def get_latest_energy_stats(self, device_id: str) -> ApiResponse:
+        """Retrieve the latest hourly energy values (Rointe Connect accounts).
 
-        # For Nexa devices, use the REST API statistics endpoint
-        if self.use_nexa_ws:
-            if not installation_id:
-                return ApiResponse(
-                    False, None, "Installation ID required for Nexa energy stats"
-                )
-            # Map device_id to serial number if needed
-            device_serial = device_id
-            cached = self._nexa_device_cache.get(device_id, {})
-            if cached.get("serialNumber"):
-                device_serial = cached["serialNumber"]
-            return self.get_device_energy_from_nexa_stats(device_serial, installation_id)
+        Nexa accounts report energy per installation; see nexa_device_energy.
+        """
 
         result: ApiResponse
         now = datetime.now()
@@ -1377,111 +1364,28 @@ class RointeAPI:
 
         return ApiResponse(True, data, None)
 
-    def invalidate_nexa_energy_cache(self) -> None:
-        """Drop the cached Nexa installation energy snapshot.
+    def nexa_device_energy(
+        self, product_types: Dict[str, Optional[int]]
+    ) -> Dict[str, float]:
+        """Return month-to-date kWh per device id from the last statistics.
 
-        The device manager calls this at the start of each refresh cycle so
-        the next per-device fetch repopulates the cache from the API instead
-        of returning a stale snapshot from the previous cycle.
-        """
-        with self._nexa_energy_lock:
-            self._nexa_installation_energy = None
-
-    def get_device_energy_from_nexa_stats(
-        self, device_serial: str, installation_id: str
-    ) -> ApiResponse:
-        """Estimate device energy from Nexa installation statistics.
-
-        Uses zone cost proportions to estimate per-device energy.
+        product_types maps device ids to their product_type, which lets the
+        per-type totals separate devices that share a zone.
         """
 
-        # The device manager invalidates this cache at the start of each
-        # cycle, so an empty cache means we are the first device this cycle.
-        # Hold the lock while fetching so the other devices in the same
-        # cycle wait and read the populated cache instead of each firing
-        # their own HTTP request.
         if not self._nexa_installation_energy:
-            with self._nexa_energy_lock:
-                if not self._nexa_installation_energy:
-                    stats_response = self.get_nexa_energy_stats(installation_id)
-                    if not stats_response.success:
-                        return stats_response
-
-        stats = self._nexa_installation_energy
-        if not stats:
-            return ApiResponse(False, None, "No statistics available")
-
-        total_energy = stats.get("energy", 0)
-        total_cost = stats.get("cost", 0)
-        zones = stats.get("zones", [])
-
-        if total_cost <= 0 or not zones:
-            return ApiResponse(False, None, "No cost data to estimate energy")
-
-        # Find which zone this device belongs to
-        zone_id = self._nexa_device_zone_map.get(device_serial)
-        if not zone_id:
-            LOGGER.warning(
-                "Device %s not found in zone map, returning total energy",
-                device_serial[:8],
-            )
-            # Fall back to total energy divided by device count
-            total_devices = sum(
-                len(devs) for devs in self._nexa_zone_device_map.values()
-            )
-            if total_devices > 0:
-                estimated_energy = total_energy / total_devices
-            else:
-                estimated_energy = total_energy
-            return ApiResponse(
-                True,
-                EnergyConsumptionData(
-                    created=datetime.now(),
-                    start=datetime.now() - timedelta(hours=24),
-                    end=datetime.now(),
-                    kwh=estimated_energy,
-                    effective_power=0,
-                ),
-                None,
-            )
-
-        # Find zone cost
-        zone_cost = 0
-        for zone in zones:
-            if zone.get("id") == zone_id:
-                zone_cost = zone.get("cost", 0)
-                break
-
-        if zone_cost <= 0:
-            return ApiResponse(False, None, "Zone has no cost data")
-
-        # Calculate energy proportion
-        zone_energy = (zone_cost / total_cost) * total_energy if total_cost > 0 else 0
-
-        # Divide among devices in zone
-        devices_in_zone = self._nexa_zone_device_map.get(zone_id, [device_serial])
-        device_count = len(devices_in_zone) if devices_in_zone else 1
-        device_energy = zone_energy / device_count
-
-        LOGGER.debug(
-            "Device %s energy estimate: %.3f kWh (zone %s: %.3f kWh, %d devices)",
-            device_serial[:8],
-            device_energy,
-            zone_id[:8],
-            zone_energy,
-            device_count,
-        )
-
-        return ApiResponse(
-            True,
-            EnergyConsumptionData(
-                created=datetime.now(),
-                start=datetime.now() - timedelta(hours=24),
-                end=datetime.now(),
-                kwh=device_energy,
-                effective_power=0,
-            ),
-            None,
+            return {}
+        serial_to_id = {
+            meta["serialNumber"]: device_id
+            for device_id, meta in self._nexa_device_cache.items()
+            if meta.get("serialNumber")
+        }
+        zone_devices = {
+            zone_id: [serial_to_id.get(serial, serial) for serial in serials]
+            for zone_id, serials in self._nexa_zone_device_map.items()
+        }
+        return allocate_energy(
+            self._nexa_installation_energy, zone_devices, product_types
         )
 
     def subscribe_device(

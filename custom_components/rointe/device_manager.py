@@ -208,14 +208,10 @@ class RointeDeviceManager:
         user_device_ids: list[str] = installation_devices_response.data
         discovered_devices: dict[str, list[RointeDevice]] = {}
 
-        # Drop the previous cycle's Nexa installation energy snapshot so the
-        # first per-device energy fetch this cycle pulls fresh stats. Without
-        # this, the cache stays populated forever and the kWh sensor freezes
-        # at whatever value it had after the first refresh.
-        self.rointe_api.invalidate_nexa_energy_cache()
-
         # device_id -> (base data future, energy data future)
-        device_data_futures: dict[str, tuple[asyncio.Future, asyncio.Future]] = {}
+        device_data_futures: dict[
+            str, tuple[asyncio.Future, asyncio.Future | None]
+        ] = {}
         pending_futures: list[asyncio.Future] = []
 
         # Firmware data.
@@ -225,20 +221,30 @@ class RointeDeviceManager:
 
         pending_futures.append(firmware_map_future)
 
+        # Nexa reports energy for the whole installation. It is split between
+        # devices once their product types are known.
+        use_nexa = self.rointe_api.use_nexa_ws
+        nexa_energy_future: asyncio.Future | None = None
+        if use_nexa:
+            nexa_energy_future = self.hass.async_add_executor_job(
+                self.rointe_api.get_nexa_energy_stats, self.installation_id
+            )
+            pending_futures.append(nexa_energy_future)
+
         # Dispatch API calls for all devices, in all zones. Each device requires a call
-        # to retrieve its base data and another one for energy data.
+        # to retrieve its base data and, on Rointe Connect, another for energy data.
         for device_id in user_device_ids:
             LOGGER.debug("Found device ID: %s", device_id)
             futures = (
                 self.hass.async_add_executor_job(self.rointe_api.get_device, device_id),
-                self.hass.async_add_executor_job(
-                    self.rointe_api.get_latest_energy_stats,
-                    device_id,
-                    self.installation_id,
+                None
+                if use_nexa
+                else self.hass.async_add_executor_job(
+                    self.rointe_api.get_latest_energy_stats, device_id
                 ),
             )
 
-            pending_futures.extend([futures[0], futures[1]])
+            pending_futures.extend(future for future in futures if future)
             device_data_futures[device_id] = futures
 
         # Gather all futures.
@@ -262,7 +268,9 @@ class RointeDeviceManager:
         # Process all completed device data futures.
         for device_id, device_futures in device_data_futures.items():
             base_data_response: ApiResponse = device_futures[0].result()
-            energy_data_response: ApiResponse = device_futures[1].result()
+            energy_data_response: ApiResponse | None = (
+                device_futures[1].result() if device_futures[1] else None
+            )
 
             new_device = await self._process_api_data(
                 base_data_response, device_id, energy_data_response, firmware_map
@@ -272,13 +280,43 @@ class RointeDeviceManager:
                 self.rointe_devices[device_id] = new_device
                 discovered_devices[new_device.id] = new_device
 
+        if nexa_energy_future:
+            self._apply_nexa_energy(nexa_energy_future.result())
+
         return discovered_devices
+
+    def _apply_nexa_energy(self, stats_response: ApiResponse) -> None:
+        """Give each device its share of the installation's month-to-date energy."""
+
+        kwh: dict[str, float] = {}
+        if stats_response.success:
+            kwh = self.rointe_api.nexa_device_energy(
+                {
+                    device_id: device.raw_data.get("product_type")
+                    for device_id, device in self.rointe_devices.items()
+                }
+            )
+        now = datetime.now()
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        for device_id, device in self.rointe_devices.items():
+            value = kwh.get(device_id)
+            device.energy_data = (
+                EnergyConsumptionData(
+                    created=now,
+                    start=month_start,
+                    end=now,
+                    kwh=value,
+                    effective_power=0,
+                )
+                if value is not None
+                else None
+            )
 
     async def _process_api_data(
         self,
         base_data_response: ApiResponse,
         device_id: str,
-        energy_data_response: ApiResponse,
+        energy_data_response: ApiResponse | None,
         firmware_map: dict[RointeProduct, dict[str, str]] | None,
     ) -> RointeDevice | None:
         """Process the data related to a single device."""
@@ -316,7 +354,7 @@ class RointeDeviceManager:
 
             return None
 
-        if energy_data_response.success:
+        if energy_data_response and energy_data_response.success:
             energy_data = energy_data_response.data
         else:
             energy_data = None

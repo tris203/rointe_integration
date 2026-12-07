@@ -104,6 +104,17 @@ async def test_off(hass, integration, cloud):
     assert climate(hass, RADIATOR_V2).state == "off"
 
 
+async def test_turn_off_and_on(hass, integration, cloud):
+    await _call(hass, "turn_off", RADIATOR_V2)
+    assert cloud.writes[-1] == (RADIATOR_V2, {"power": 1, "mode": 0, "status": "off"})
+    await _call(hass, "turn_on", RADIATOR_V2)
+    assert cloud.writes[-1] == (
+        RADIATOR_V2,
+        {"temp": 19.0, "mode": 0, "power": 2, "status": "none"},
+    )
+    assert climate(hass, RADIATOR_V2).state == "heat"
+
+
 async def test_preset_sets_its_temperature(hass, integration, cloud):
     await _call(hass, "set_preset_mode", RADIATOR_V2, preset_mode="comfort")
     assert cloud.writes[-1] == (

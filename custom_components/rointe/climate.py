@@ -53,8 +53,13 @@ class RointeHaClimate(RointeEntity, ClimateEntity):
 
     _attr_icon = "mdi:radiator"
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    # Turning on uses Home Assistant's default: heat (manual) at the comfort
+    # temperature. Off forgets the schedule mode, so there is none to restore.
     _attr_supported_features = (
-        ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
+        ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.PRESET_MODE
+        | ClimateEntityFeature.TURN_ON
+        | ClimateEntityFeature.TURN_OFF
     )
     _attr_target_temperature_step = RADIATOR_TEMP_STEP
     _attr_hvac_modes = AVAILABLE_HVAC_MODES

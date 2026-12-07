@@ -186,7 +186,7 @@ Any other setting ends a running boost.
 | Entity | Description |
 |--------|-------------|
 | Window Detection | Turn open window detection on or off |
-| Silence Mode | Turn silence mode on or off |
+| Silence Mode | Turn silence mode on or off (V3 radiators) |
 | Lock Local Controls / Lock Remote Controls | Lock the device's buttons or the app |
 | Presence Detection | Turn presence detection on or off (if reported) |
 | Do Not Disturb | Turn do not disturb on or off |

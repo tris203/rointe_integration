@@ -35,7 +35,6 @@ COMMON = {
     ("sensor", "boost_end"),
     ("sensor", "firmware_version"),
     ("switch", "window_detection"),
-    ("switch", "silence_mode"),
     ("switch", "local_lock"),
     ("switch", "remote_lock"),
     ("switch", "presence_detection"),
@@ -64,7 +63,11 @@ FLOOR = {
     [
         (RADIATOR_V2, COMMON | HEATING | USER_MODE),
         (TOWEL_V2, COMMON | HEATING | USER_MODE),
-        (RADIATOR_V3, COMMON | {("sensor", "surface_temperature")}),
+        (
+            RADIATOR_V3,
+            COMMON
+            | {("sensor", "surface_temperature"), ("switch", "silence_mode")},
+        ),
         (THERM_FLOOR, COMMON | HEATING | USER_MODE | FLOOR),
         (THERM_AIR, COMMON | HEATING | USER_MODE | FLOOR),
     ],
@@ -108,11 +111,11 @@ async def test_pushed_change_updates_state(hass, integration, cloud) -> None:
 
 
 async def test_switch_writes_its_field(hass, integration, cloud) -> None:
-    switch = state(hass, "switch", RADIATOR_V2, "silence_mode")
+    switch = state(hass, "switch", RADIATOR_V2, "do_not_disturb")
     await hass.services.async_call(
         "switch", "turn_on", {"entity_id": switch.entity_id}, blocking=True
     )
-    assert cloud.writes[-1] == (RADIATOR_V2, {"silence_mode": True})
+    assert cloud.writes[-1] == (RADIATOR_V2, {"dont_disturb_mode": True})
     assert hass.states.get(switch.entity_id).state == "on"
 
 

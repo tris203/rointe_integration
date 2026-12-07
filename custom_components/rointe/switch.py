@@ -42,6 +42,8 @@ SWITCH_DESCRIPTIONS: tuple[RointeSwitchEntityDescription, ...] = (
         icon="mdi:volume-off",
         field_name="silence_mode",
         value_fn=lambda device: device.silence_mode,
+        # Only V3 firmware has silence mode.
+        supported_fn=lambda device: "silence_mode" in device.raw_data,
     ),
     RointeSwitchEntityDescription(
         key="local_lock",

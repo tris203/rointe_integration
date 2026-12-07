@@ -35,14 +35,14 @@ async def test_unknown_product_gets_only_the_common_entities(hass, cloud):
 
 
 async def test_failed_write_raises_and_keeps_state(hass, integration, cloud):
-    switch = state(hass, "switch", RADIATOR_V2, "silence_mode")
+    switch = state(hass, "switch", RADIATOR_V2, "do_not_disturb")
     cloud.socket.unreachable = True
-    with pytest.raises(HomeAssistantError, match="silence_mode"):
+    with pytest.raises(HomeAssistantError, match="dont_disturb_mode"):
         await hass.services.async_call(
             "switch", "turn_on", {"entity_id": switch.entity_id}, blocking=True
         )
     assert hass.states.get(switch.entity_id).state == "off"
-    assert not cloud.data(RADIATOR_V2).get("silence_mode")
+    assert not cloud.data(RADIATOR_V2)["dont_disturb_mode"]
 
 
 async def test_device_added_later_gets_its_entities(hass, integration, cloud):

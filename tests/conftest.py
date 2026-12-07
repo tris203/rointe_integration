@@ -74,10 +74,17 @@ class FakeResponse:
 
 
 class FakeSocket:
-    """Stands in for the Nexa WebSocket's subscriptions."""
+    """Stands in for the Nexa WebSocket: field writes and subscriptions."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_set) -> None:
         self.callbacks: dict[str, Any] = {}
+        self._on_set = on_set
+
+    def request(self, action: str, body: dict[str, Any]) -> dict[str, Any] | None:
+        if action == "p":
+            self._on_set(body["p"], body["d"])
+            return {"s": "ok"}
+        return None
 
     def subscribe(self, path: str, callback) -> bool:
         self.callbacks[path] = callback
@@ -131,8 +138,10 @@ class FakeNexaCloud:
                 {"id": 4, "cost": 8.0},
             ],
         }
+        # (serial, fields) for each write, as stored.
         self.writes: list[tuple[str, dict[str, Any]]] = []
-        self.socket = FakeSocket()
+        self._pending: dict[str, dict[str, Any]] = {}
+        self.socket = FakeSocket(self._set)
 
     def data(self, serial: str) -> dict[str, Any]:
         """Return the stored data block of a device."""
@@ -175,13 +184,14 @@ class FakeNexaCloud:
                 return copy.deepcopy(payload[parts[2]])
         return None
 
-    def write(
-        self, key: str, body: dict[str, Any], _retry: bool = True
-    ) -> ApiResponse:
-        self.writes.append((key, dict(body)))
-        if key in self.devices:
-            self.devices[key]["data"].update(body)
-        return ApiResponse(True, None, None)
+    def _set(self, path: str, value: Any) -> None:
+        """Store one field. The integration ends each write with a sync time."""
+        _, serial, _, field = path.strip("/").split("/")
+        if field == "last_sync_datetime_app":
+            self.writes.append((serial, self._pending.pop(serial, {})))
+            return
+        self._pending.setdefault(serial, {})[field] = value
+        self.data(serial)[field] = value
 
     def push(self, serial: str, rel_path: str, value: Any) -> None:
         """Simulate the device pushing a change to one field."""
@@ -235,9 +245,6 @@ def cloud() -> FakeNexaCloud:
         ),
         patch.object(
             RointeAPI, "_read_via_websocket", lambda _api, *args: fake.read(*args)
-        ),
-        patch.object(
-            RointeAPI, "_write_via_websocket", lambda _api, *args: fake.write(*args)
         ),
         patch.object(RointeAPI, "_get_nexa_ws", lambda _api: fake.socket),
         patch.object(rointe_api.requests, "get", fake.http_get),

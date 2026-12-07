@@ -9,7 +9,7 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
-from custom_components.rointe.const import DOMAIN
+from custom_components.rointe.const import CONF_API_TYPE, DOMAIN
 from custom_components.rointe.diagnostics import async_get_config_entry_diagnostics
 
 from .conftest import async_setup_integration, device_id
@@ -65,3 +65,24 @@ async def test_diagnostics_serialise(hass, integration):
     decoded = diagnostics["devices"][device_id(RADIATOR_V2)]
     assert decoded["profile"]["product_name"] == "D-Series Radiator"
     assert decoded["decoded"]["level"] == "eco"
+
+
+async def test_unload_closes_the_socket_and_removes_services(hass, integration, cloud):
+    assert await hass.config_entries.async_unload(integration.entry_id)
+    await hass.async_block_till_done()
+    assert cloud.socket.closed
+    assert DOMAIN not in hass.data
+    assert not hass.services.has_service(DOMAIN, "activate_boost")
+    assert state(hass, "climate", RADIATOR_V2).state == "unavailable"
+
+
+async def test_options_change_reloads_the_entry(hass, integration, cloud):
+    coordinator = hass.data[DOMAIN][integration.entry_id]
+    hass.config_entries.async_update_entry(
+        integration, options={CONF_API_TYPE: "nexa"}
+    )
+    await hass.async_block_till_done()
+    assert cloud.socket.closed
+    assert hass.data[DOMAIN][integration.entry_id] is not coordinator
+    assert hass.services.has_service(DOMAIN, "activate_boost")
+    assert state(hass, "climate", RADIATOR_V2).state == "auto"

@@ -21,7 +21,7 @@ from .const import (
 )
 from .coordinator import RointeDataUpdateCoordinator
 from .device_manager import RointeDeviceManager
-from .services import async_setup_services
+from .services import async_setup_services, async_unload_services
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -63,7 +63,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     _async_remove_stale_entities(hass, entry, rointe_coordinator)
+    # Options choose the API, so apply them by setting the entry up again.
+    entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload a config entry and close its connection to the cloud."""
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    coordinator: RointeDataUpdateCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
+    await hass.async_add_executor_job(coordinator.rointe_api.close)
+    if not hass.data[DOMAIN]:
+        hass.data.pop(DOMAIN)
+        async_unload_services(hass)
+    return True
+
+
+async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload the entry after its options change."""
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 def _async_remove_stale_entities(

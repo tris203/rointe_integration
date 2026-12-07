@@ -81,6 +81,7 @@ class FakeSocket:
         self._on_set = on_set
         # Set to drop every write, as an unreachable cloud does.
         self.unreachable = False
+        self.closed = False
 
     def request(self, action: str, body: dict[str, Any]) -> dict[str, Any] | None:
         if self.unreachable:
@@ -95,7 +96,7 @@ class FakeSocket:
         return True
 
     def close(self) -> None:
-        pass
+        self.closed = True
 
     def invalidate_auth(self) -> None:
         pass
@@ -254,7 +255,7 @@ def cloud() -> FakeNexaCloud:
         patch.object(
             RointeAPI, "_read_via_websocket", lambda _api, *args: fake.read(*args)
         ),
-        patch.object(RointeAPI, "_get_nexa_ws", lambda _api: fake.socket),
+        patch.object(rointe_api, "NexaWebSocket", lambda *_args: fake.socket),
         patch.object(rointe_api.requests, "get", fake.http_get),
     ):
         yield fake

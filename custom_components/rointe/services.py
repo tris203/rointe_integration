@@ -7,7 +7,7 @@ import logging
 import voluptuous as vol
 
 from homeassistant.const import ATTR_ENTITY_ID
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
@@ -138,6 +138,17 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         async_set_schedule,
         schema=SERVICE_SET_SCHEDULE_SCHEMA,
     )
+
+
+@callback
+def async_unload_services(hass: HomeAssistant) -> None:
+    """Remove the services once no installation is set up."""
+    for service in (
+        SERVICE_ACTIVATE_BOOST,
+        SERVICE_DEACTIVATE_BOOST,
+        SERVICE_SET_SCHEDULE,
+    ):
+        hass.services.async_remove(DOMAIN, service)
 
 
 def _validated_schedule(schedule: dict) -> dict[str, str]:

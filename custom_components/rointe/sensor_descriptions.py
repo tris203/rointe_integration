@@ -48,12 +48,14 @@ class RointeSensorEntityDescription(
 
 
 def _get_heating_status(device: RointeDevice) -> str:
-    """Map the device-reported status_warming to a readable state."""
+    """Map the device heating state to a readable state."""
     if not device.power:
         return "off"
     if device.heating:
         return "heating"
-    return {2: "heating", 1: "maintaining"}.get(device.status_warming, "idle")
+    # V3 radiators report status_warming 2 whether or not they heat, so 2
+    # alone does not mean heating; device.heating already covers it.
+    return "maintaining" if device.status_warming == 1 else "idle"
 
 
 def _get_effective_power(device: RointeDevice) -> float:

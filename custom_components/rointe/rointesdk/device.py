@@ -6,11 +6,18 @@ from datetime import datetime, tzinfo
 from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .utils import get_product_by_type_version
-
 from . import utils
 from .dto import EnergyConsumptionData
-from .model import RointeProduct, ScheduleMode
+from .model import DeviceProfile, Level, ScheduleMode, product_profile
+
+# Levels the status field names.
+_REPORTED_LEVELS = {"comfort": Level.COMFORT, "eco": Level.ECO, "ice": Level.ICE}
+# "O" in a schedule means frost protection.
+_SCHEDULE_LEVELS = {
+    ScheduleMode.COMFORT: Level.COMFORT,
+    ScheduleMode.ECO: Level.ECO,
+    ScheduleMode.NONE: Level.ICE,
+}
 
 
 class RointeDevice:
@@ -23,6 +30,8 @@ class RointeDevice:
 
     # This represents the model of a particular product. Not the FW version.
     product_version: str
+    # What this kind of device reliably reports and supports.
+    profile: DeviceProfile
 
     firmware_version: Optional[str]
     latest_firmware_version: Optional[str]
@@ -32,8 +41,8 @@ class RointeDevice:
     nominal_effective_power: int
     power: bool
 
-    # Describes the preset: ICE, ECO, Comfort, None
-    preset: str
+    # The reported status: comfort, eco, ice, none or off.
+    status: str
     mode: str
 
     temp: float
@@ -112,14 +121,6 @@ class RointeDevice:
     has_floor_probe: bool
     use_floor_probe: bool
 
-    # Legionella protection (for water heaters)
-    legionella_mode: int
-    legionella_status: bool
-
-    # Charging (storage heaters)
-    charging: bool
-    charge_percentage: int
-
     # Raw data storage for debugging and flexibility
     raw_data: dict
 
@@ -135,6 +136,7 @@ class RointeDevice:
         self.type = device_info["data"]["type"]
         self.product_version = str.lower(device_info["data"]["product_version"])
         self.serialnumber = device_info["serialnumber"]
+        self.profile = product_profile(self.type, self.product_version)
         self.update_data(device_info, energy_data, latest_fw)
 
     def update_data(
@@ -168,7 +170,7 @@ class RointeDevice:
             self.power = int(power_val) == 2
         else:
             self.power = bool(power_val)
-        self.preset = status
+        self.status = status
         mode_val = data.get("mode", "manual")
         if mode_val in (0, "0"):
             self.mode = "manual"
@@ -185,8 +187,7 @@ class RointeDevice:
         self.eco_temp = float(data.get("eco", self.temp))
         self.ice_temp = float(data.get("ice", self.temp))
 
-        # User mode settings are only valid for V2 radiators.
-        if self.product_version == "v2":
+        if self.profile.user_mode:
             self.um_max_temp = float(data.get("um_max_temp", 0))
             self.um_min_temp = float(data.get("um_min_temp", 0))
             self.user_mode = bool(data.get("user_mode", False))
@@ -250,14 +251,6 @@ class RointeDevice:
         # Floor probe
         self.has_floor_probe = bool(data.get("has_floor_probe", False))
         self.use_floor_probe = bool(data.get("use_floor_probe", False))
-
-        # Legionella protection (for water heaters)
-        self.legionella_mode = int(data.get("legionella_mode", 0))
-        self.legionella_status = bool(data.get("legionella_status", False))
-
-        # Charging (storage heaters)
-        self.charging = bool(data.get("charging", False))
-        self.charge_percentage = int(data.get("charge_percentage", 0))
 
         self.energy_data = energy_data
 
@@ -330,46 +323,49 @@ class RointeDevice:
         else:
             return ScheduleMode.NONE
 
-    def get_active_mode(self) -> ScheduleMode:
-        """Return the level (comfort, eco or frost) the device is running in auto mode.
+    @property
+    def level(self) -> Level | None:
+        """Return the level the device runs at, or None if it is off or unknown."""
+        if not self.power:
+            return None
+        reported = _REPORTED_LEVELS.get(self.status) if self.profile.reports_level else None
+        if self.mode == "auto":
+            return reported or _SCHEDULE_LEVELS[self.get_current_schedule_mode()]
+        if reported is not None:
+            return reported
+        # Nexa reports status "none" for a setpoint chosen in manual mode, so
+        # the level is the one whose temperature the device runs at.
+        for level in Level:
+            if self.temp == self.level_temperature(level):
+                return level
+        return None
 
-        v2 firmware reports the level it is running in `status`, including when
-        a room programme in the Nexa app drives it instead of the device
-        schedule. v3 firmware reports a fixed value there, so follow the
-        device schedule instead.
-        """
-        if self.product_version != "v3":
-            reported = {
-                "comfort": ScheduleMode.COMFORT,
-                "eco": ScheduleMode.ECO,
-                "ice": ScheduleMode.NONE,
-            }.get(self.preset)
-            if reported is not None:
-                return reported
-        return self.get_current_schedule_mode()
+    def level_temperature(self, level: Level) -> float:
+        """Return the setpoint of a level."""
+        return {
+            Level.COMFORT: self.comfort_temp,
+            Level.ECO: self.eco_temp,
+            Level.ICE: self.ice_temp,
+        }[level]
 
-    def get_effective_target_temperature(self) -> float:
-        """Return the effective target temperature based on current mode and schedule.
-
-        In AUTO mode, returns the temperature based on the current schedule slot.
-        In MANUAL mode, returns the current temp setpoint.
-        """
-        # If in manual mode, just return the current temp setpoint
-        if self.mode == "manual":
+    @property
+    def target_temperature(self) -> float | None:
+        """Return the temperature the device is heating to, or None while off."""
+        if not self.power:
+            return None
+        if self.timer_mode:
+            return self.timer_temp
+        if self.mode != "auto":
             return self.temp
+        level = self.level
+        return self.level_temperature(level) if level is not None else self.temp
 
-        schedule_mode = self.get_active_mode()
-
-        if schedule_mode == ScheduleMode.COMFORT:
-            return self.comfort_temp
-        elif schedule_mode == ScheduleMode.ECO:
-            return self.eco_temp
-        elif schedule_mode == ScheduleMode.NONE:
-            # "O" in schedule means off/frost protection
-            return self.ice_temp
-
-        # Fallback to current temp setpoint
-        return self.temp
+    @property
+    def setpoint_limits(self) -> tuple[float, float] | None:
+        """Return the (min, max) setpoints user mode allows, or None if not capped."""
+        if self.user_mode:
+            return self.um_min_temp, self.um_max_temp
+        return None
 
     @property
     def timezone(self) -> tzinfo | None:
@@ -395,48 +391,16 @@ class RointeDevice:
         return self.temp_probe
 
     @property
-    def heating_demand(self) -> bool:
-        """Infer heat demand from power and the current setpoint."""
-        return self.power and self.room_temperature < self.get_effective_target_temperature()
-
-    @property
-    def reports_heating(self) -> bool:
-        """Return True if the device reports when its element is on.
-
-        v3 firmware keeps status_warming at 2 whatever it is doing. Its hourly
-        energy shows it heating while the room is at the target and idle while
-        the room is below it, so no reading tells when it heats.
-        """
-        return self.product_version != "v3"
-
-    @property
     def heating(self) -> bool | None:
         """Return True if the element is on, or None if the device cannot tell.
 
         Based on status_warming: 0=off, 1=maintaining, 2=active heating.
         On v2 firmware hourly energy readings rise only while this reports 2.
         The max power timer (boost) runs the element while status_warming
-        still reports 1. Underfloor thermostats report 1 while drawing their
-        full rated power.
+        still reports 1.
         """
-        if not self.reports_heating:
+        if not self.profile.reports_heating:
             return None
         if self.power and self.timer_mode:
             return True
-        if self.type == "therm":
-            return self.power and self.status_warming >= 1
-        return self.power and self.status_warming == 2
-
-    @property
-    def target_temperature(self) -> float:
-        """Return the current target temperature (alias for get_effective_target_temperature)."""
-        return self.get_effective_target_temperature()
-
-    def user_mode_supported(self) -> bool:
-        """Return True if this device supports user mode."""
-        return self.product_version == "v2"
-
-    @property
-    def rointe_product(self) -> RointeProduct | None:
-        """Return the product name."""
-        return get_product_by_type_version(self.type, self.product_version)
+        return self.power and self.status_warming >= self.profile.heating_from

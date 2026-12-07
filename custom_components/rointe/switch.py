@@ -2,40 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import RointeDataUpdateCoordinator
-from .rointe_entity import RointeRadiatorEntity
+from .entity import RointeEntity, RointeEntityDescription, async_add_described_entities
 from .rointesdk.device import RointeDevice
 
 
-@dataclass
-class RointeSwitchRequiredKeysMixin:
-    """Mixin for required keys."""
-
-    value_fn: Callable[[RointeDevice], bool]
-    field_name: str  # The API field name to write
-
-
-@dataclass
-class RointeSwitchEntityDescription(
-    SwitchEntityDescription, RointeSwitchRequiredKeysMixin
-):
+@dataclass(frozen=True, kw_only=True)
+class RointeSwitchEntityDescription(RointeEntityDescription, SwitchEntityDescription):
     """Describes a Rointe switch entity."""
 
+    value_fn: Callable[[RointeDevice], bool]
+    # The device field the switch writes.
+    field_name: str
     entity_category: EntityCategory | None = EntityCategory.CONFIG
-    available_fn: Callable[[RointeDevice], bool] = lambda _: True
-    icon_on: str | None = None
-    icon_off: str | None = None
 
 
 SWITCH_DESCRIPTIONS: tuple[RointeSwitchEntityDescription, ...] = (
@@ -73,7 +63,7 @@ SWITCH_DESCRIPTIONS: tuple[RointeSwitchEntityDescription, ...] = (
         icon="mdi:motion-sensor",
         field_name="pir_mode",
         value_fn=lambda device: device.pir_mode,
-        available_fn=lambda device: device.raw_data.get("pir_mode") is not None,
+        supported_fn=lambda device: device.raw_data.get("pir_mode") is not None,
     ),
     RointeSwitchEntityDescription(
         key="do_not_disturb",
@@ -95,7 +85,7 @@ SWITCH_DESCRIPTIONS: tuple[RointeSwitchEntityDescription, ...] = (
         icon="mdi:account-cog",
         field_name="user_mode",
         value_fn=lambda device: device.user_mode,
-        available_fn=lambda device: device.user_mode_supported(),
+        supported_fn=lambda device: device.profile.user_mode,
     ),
 )
 
@@ -107,86 +97,29 @@ async def async_setup_entry(
 ) -> None:
     """Set up Rointe switches from a config entry."""
     coordinator: RointeDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-
-    entities: list[RointeSwitch] = []
-    for device_id, device in coordinator.devices.items():
-        for description in SWITCH_DESCRIPTIONS:
-            if description.available_fn(device):
-                entities.append(
-                    RointeSwitch(device, coordinator, description)
-                )
-
-    async_add_entities(entities)
+    async_add_described_entities(
+        coordinator, async_add_entities, RointeSwitch, SWITCH_DESCRIPTIONS
+    )
 
 
-class RointeSwitch(RointeRadiatorEntity, SwitchEntity):
+class RointeSwitch(RointeEntity, SwitchEntity):
     """Representation of a Rointe switch."""
 
     entity_description: RointeSwitchEntityDescription
 
-    def __init__(
-        self,
-        device: RointeDevice,
-        coordinator: RointeDataUpdateCoordinator,
-        description: RointeSwitchEntityDescription,
-    ) -> None:
-        """Initialize the switch."""
-        super().__init__(coordinator, device, unique_id=device.id)
-        self.entity_description = description
-        self._attr_unique_id = f"{device.id}_{description.key}"
-
     @property
     def is_on(self) -> bool | None:
         """Return true if the switch is on."""
-        if self._radiator is None:
-            return None
-        return self.entity_description.value_fn(self._radiator)
-
-    @property
-    def available(self) -> bool:
-        """Return True if entity is available."""
-        if self._radiator is None:
-            return False
-        return (
-            super().available
-            and self._radiator.hass_available
-            and self.entity_description.available_fn(self._radiator)
-        )
+        return self.entity_description.value_fn(self.device)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
-        if self._radiator is None:
-            return
-
-        await self._async_write(True)
+        await self.device_manager.async_write_settings(
+            self.device, {self.entity_description.field_name: True}
+        )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
-        if self._radiator is None:
-            return
-
-        await self._async_write(False)
-
-    async def _async_write(self, value: bool) -> None:
-        """Write the setting, then reflect it until the next refresh confirms it."""
-        device = self._radiator
-        field_name = self.entity_description.field_name
-        api = self.coordinator.rointe_api
-        if not api.use_nexa_ws:
-            raise HomeAssistantError(f"{self.name} can only be changed on Nexa accounts")
-        # Match the type the device stores (bool on current firmware).
-        current = device.raw_data.get(field_name)
-        payload = int(value) if isinstance(current, int) and not isinstance(current, bool) else value
-        result = await self.hass.async_add_executor_job(
-            api._write_via_websocket,
-            api._get_nexa_device_key(device),
-            {field_name: payload},
+        await self.device_manager.async_write_settings(
+            self.device, {self.entity_description.field_name: False}
         )
-        if not result.success:
-            raise HomeAssistantError(
-                f"Failed to set {self.name} on {device.name}: {result.error_message}"
-            )
-        device.raw_data[field_name] = payload
-        setattr(device, field_name, value)
-        self.async_write_ha_state()
-        await self.coordinator.async_request_refresh()

@@ -80,7 +80,6 @@ class RointeAPI:
         # (token_name, header_name) combo that last worked against the Nexa
         # installations endpoints; see _nexa_authenticated_get.
         self._nexa_auth_combo: Optional[tuple[str, str]] = None
-        self._nexa_device_zone_map: Dict[str, str] = {}  # device_serial -> zone_id
         self._nexa_installation_energy: Optional[Dict[str, Any]] = None  # cached stats
         self._nexa_ws: Optional[NexaWebSocket] = None
 
@@ -920,6 +919,12 @@ class RointeAPI:
         body = {"timer_mode": False, "timer_time": int(time.time())}
         return self._write_via_websocket(self._get_nexa_device_key(device), body)
 
+    def write_settings(self, device: RointeDevice, fields: Dict[str, Any]) -> ApiResponse:
+        """Write device settings as given, such as block_local or schedule."""
+        if not self.use_nexa_ws:
+            return ApiResponse(False, None, "Settings can only be changed on Nexa.")
+        return self._write_via_websocket(self._get_nexa_device_key(device), fields)
+
     def set_device_mode(self, device: RointeDevice, hvac_mode: str) -> ApiResponse:
         """Set the HVAC mode."""
 
@@ -1043,7 +1048,7 @@ class RointeAPI:
         if response.status_code != 200:
             return ApiResponse(False, None, None)
 
-        return ApiResponse(True, None, None)
+        return ApiResponse(True, body, None)
 
     def _nexa_authenticated_get(
         self, url: str
@@ -1305,7 +1310,6 @@ class RointeAPI:
                         serial = dev.get("serialNumber") or dev.get("mac")
                         if serial:
                             device_serials.append(serial)
-                            self._nexa_device_zone_map[serial] = zone_id
 
             self._nexa_zone_device_map[zone_id] = device_serials
             LOGGER.debug(
@@ -1435,7 +1439,10 @@ class RointeAPI:
     def _write_via_websocket(
         self, device_id: str, data: Dict[str, Any], _retry: bool = True
     ) -> ApiResponse:
-        """Write data to Firebase via WebSocket (Nexa)."""
+        """Write data to Firebase via WebSocket (Nexa).
+
+        On success the response data holds the fields as stored.
+        """
 
         if not self._ensure_valid_auth():
             return ApiResponse(False, None, "Invalid authentication.")
@@ -1467,14 +1474,13 @@ class RointeAPI:
         )
 
         if not fields_to_write:
-            return ApiResponse(True, None, None)
+            return ApiResponse(True, {}, None)
 
         # Always include a sync timestamp so the radiator knows this is a fresh command
         fields_to_write.append(
             ("last_sync_datetime_app", round(datetime.now().timestamp() * 1000))
         )
 
-        results: Dict[str, Any] = {}
         for field, value in fields_to_write:
             response = nexa_ws.request(
                 "p", {"p": f"/devices/{device_id}/data/{field}", "d": value}
@@ -1496,9 +1502,8 @@ class RointeAPI:
                     self._force_nexa_reauth()
                     return self._write_via_websocket(device_id, data, _retry=False)
                 return ApiResponse(False, None, "Permission denied after re-auth")
-            results[field] = status
 
-        return ApiResponse(True, results, None)
+        return ApiResponse(True, dict(fields_to_write), None)
 
     def _get_nexa_device_key(self, device: RointeDevice) -> str:
         """Resolve the Nexa device key for Firebase paths."""

@@ -7,31 +7,21 @@ from collections.abc import Callable
 import copy
 from datetime import datetime
 from functools import partial
-import time
 from typing import Any
 
-from .rointesdk.device import RointeDevice, ScheduleMode
+from .rointesdk.device import RointeDevice
 from .rointesdk.dto import EnergyConsumptionData
-from .rointesdk.model import RointeProduct
+from .rointesdk.model import PRODUCTS, DeviceProfile, Level, product_profile
 from .rointesdk.rointe_api import ApiResponse, RointeAPI
-from .rointesdk.utils import get_product_by_type_version
 
-from homeassistant.components.climate import PRESET_COMFORT, PRESET_ECO, HVACMode
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
-from .const import (
-    LOGGER,
-    PRESET_ROINTE_ICE,
-    RADIATOR_DEFAULT_TEMPERATURE,
-    ROINTE_SUPPORTED_DEVICES,
-    RointeCommand,
-    RointeOperationMode,
-    RointePreset,
-)
+from .const import LOGGER, ROINTE_SUPPORTED_DEVICES
 
 
 def determine_latest_firmware(
-    device_data: dict[str, Any], fw_map: dict[RointeProduct, dict[str, str]]
+    device_data: dict[str, Any], fw_map: dict[DeviceProfile, dict[str, str] | None]
 ) -> str | None:
     """Determine the latest FW available for a device."""
 
@@ -51,7 +41,7 @@ def determine_latest_firmware(
         )
         return None
 
-    if (product := get_product_by_type_version(product_type, version)) is None:
+    if (product := product_profile(product_type, version)) not in PRODUCTS:
         LOGGER.warning(
             "Product not found: [%s][%s] at v[%s]",
             product_type,
@@ -60,8 +50,8 @@ def determine_latest_firmware(
         )
         return None
 
-    if product in fw_map and current_firmware in fw_map[product]:
-        return fw_map[product][current_firmware]
+    if current_firmware in (upgrades := fw_map.get(product) or {}):
+        return upgrades[current_firmware]
 
     # If no update path available return the current firmware string.
     return current_firmware
@@ -116,18 +106,15 @@ class RointeDeviceManager:
         self.rointe_devices: dict[str, RointeDevice] = {}
         self._failing_devices: set[str] = set()
         self._subscribed: set[str] = set()
-        self._on_push: Callable[[], None] | None = None
+        # Runs on the event loop after a pushed or written change.
+        self.on_change: Callable[[], None] | None = None
         # device_id -> {"count": pushes applied, "last": ISO time}; diagnostics.
         self.push_stats: dict[str, dict[str, Any]] = {}
 
-    async def async_subscribe(self, on_push: Callable[[], None]) -> None:
-        """Subscribe to pushed changes for devices not yet subscribed.
-
-        on_push runs on the event loop after a device has been updated.
-        """
+    async def async_subscribe(self) -> None:
+        """Subscribe to pushed changes for devices not yet subscribed."""
         if not self.rointe_api.use_nexa_ws:
             return
-        self._on_push = on_push
         for device_id, device in list(self.rointe_devices.items()):
             if device_id in self._subscribed:
                 continue
@@ -149,15 +136,23 @@ class RointeDeviceManager:
     def _apply_push(
         self, device_id: str, rel_path: str, data: Any, is_merge: bool
     ) -> None:
-        """Apply a pushed change to the device's last payload and notify entities."""
+        """Apply a pushed change to the device's last payload."""
         device = self.rointe_devices.get(device_id)
-        if device is None:
+        if device is None or not self._apply_change(device, rel_path, data, is_merge):
             return
+        stats = self.push_stats.setdefault(device_id, {"count": 0})
+        stats["count"] += 1
+        stats["last"] = datetime.now().isoformat()
+
+    def _apply_change(
+        self, device: RointeDevice, rel_path: str, data: Any, is_merge: bool
+    ) -> bool:
+        """Apply a change to the device's last payload and notify entities."""
         raw = _apply_firebase_change(
             copy.deepcopy(device.raw_data), rel_path, data, is_merge
         )
         if not isinstance(raw, dict) or "type" not in raw:
-            return
+            return False
         device.update_data(
             {
                 "data": raw,
@@ -170,11 +165,9 @@ class RointeDeviceManager:
             device.energy_data,
             device.latest_firmware_version,
         )
-        stats = self.push_stats.setdefault(device_id, {"count": 0})
-        stats["count"] += 1
-        stats["last"] = datetime.now().isoformat()
-        if self._on_push is not None:
-            self._on_push()
+        if self.on_change is not None:
+            self.on_change()
+        return True
 
     def _fail_all_devices(self):
         """Set all devices as unavailable."""
@@ -183,10 +176,11 @@ class RointeDeviceManager:
             for device in self.rointe_devices.values():
                 device.hass_available = False
 
-    async def update(self) -> dict[str, list[RointeDevice]]:
-        """Retrieve the devices from the user's installation.
+    async def update(self) -> dict[str, RointeDevice] | None:
+        """Refresh the devices of the user's installation.
 
-        Returns a list of newly discovered devices.
+        Returns every readable device, or None if the installation could not
+        be read.
         """
 
         LOGGER.debug("Device manager updating")
@@ -203,10 +197,9 @@ class RointeDeviceManager:
                 installation_devices_response.error_message,
             )
             self._fail_all_devices()
-            return {}
+            return None
 
         user_device_ids: list[str] = installation_devices_response.data
-        discovered_devices: dict[str, list[RointeDevice]] = {}
 
         # device_id -> (base data future, energy data future)
         device_data_futures: dict[
@@ -255,7 +248,7 @@ class RointeDeviceManager:
 
         if firmware_map_response.success:
             # May be empty for Nexa users (no firmware endpoint)
-            firmware_map: dict[RointeProduct, dict[str, str]] | None = (
+            firmware_map: dict[DeviceProfile, dict[str, str] | None] | None = (
                 firmware_map_response.data or None
             )
         else:
@@ -278,12 +271,11 @@ class RointeDeviceManager:
 
             if new_device:
                 self.rointe_devices[device_id] = new_device
-                discovered_devices[new_device.id] = new_device
 
         if nexa_energy_future:
             self._apply_nexa_energy(nexa_energy_future.result())
 
-        return discovered_devices
+        return dict(self.rointe_devices)
 
     def _apply_nexa_energy(self, stats_response: ApiResponse) -> None:
         """Give each device its share of the installation's month-to-date energy."""
@@ -317,7 +309,7 @@ class RointeDeviceManager:
         base_data_response: ApiResponse,
         device_id: str,
         energy_data_response: ApiResponse | None,
-        firmware_map: dict[RointeProduct, dict[str, str]] | None,
+        firmware_map: dict[DeviceProfile, dict[str, str] | None] | None,
     ) -> RointeDevice | None:
         """Process the data related to a single device."""
 
@@ -426,165 +418,96 @@ class RointeDeviceManager:
             latest_fw=latest_fw,
         )
 
-    async def send_command(
-        self, device: RointeDevice, command: RointeCommand, arg
-    ) -> bool:
-        """Send command to the device."""
-
-        LOGGER.debug(
-            "Sending command [%s] to device ID [%s]. Args: %s",
-            command,
-            device.name,
-            arg,
+    async def async_set_temperature(
+        self, device: RointeDevice, temperature: float
+    ) -> None:
+        """Hold a temperature in manual mode, to the nearest half degree."""
+        await self._async_end_boost(device)
+        await self._async_write(
+            device,
+            "set the temperature",
+            self.rointe_api.set_device_temp,
+            round(temperature * 2) / 2,
         )
 
-        if command == RointeCommand.SET_TEMP:
-            return await self._set_device_temp(device, arg)
+    async def async_set_hvac_mode(self, device: RointeDevice, mode: str) -> None:
+        """Turn the device off, or run it manually (heat) or on its schedule (auto)."""
+        await self._async_end_boost(device)
+        await self._async_write(
+            device, f"set the mode to {mode}", self.rointe_api.set_device_mode, mode
+        )
 
-        if command == RointeCommand.SET_PRESET:
-            return await self._set_device_preset(device, arg)
-
-        if command == RointeCommand.SET_HVAC_MODE:
-            return await self._set_device_mode(device, arg)
-
-        LOGGER.warning("Ignoring unsupported command: %s", command)
-        return False
+    async def async_set_level(self, device: RointeDevice, level: Level) -> None:
+        """Hold a level's temperature in manual mode."""
+        await self._async_end_boost(device)
+        await self._async_write(
+            device,
+            f"set the level to {level.value}",
+            self.rointe_api.set_device_preset,
+            level.value,
+        )
 
     async def async_start_boost(
         self, device: RointeDevice, minutes: int, temperature: float | None = None
-    ) -> bool:
+    ) -> None:
         """Run the device at max power for some minutes."""
-        result: ApiResponse = await self.hass.async_add_executor_job(
-            self.rointe_api.start_boost, device, minutes, temperature
+        await self._async_write(
+            device, "start boost", self.rointe_api.start_boost, minutes, temperature
         )
-        if not result.success:
-            LOGGER.debug("start_boost failed: %s", result.error_message)
-            return False
-        device.timer_mode = True
-        device.timer_time = int(time.time()) + minutes * 60
-        return True
 
-    async def async_cancel_boost(self, device: RointeDevice) -> bool:
+    async def async_cancel_boost(self, device: RointeDevice) -> None:
         """Stop a running boost."""
+        await self._async_write(device, "stop boost", self.rointe_api.cancel_boost)
+
+    async def async_write_settings(
+        self, device: RointeDevice, fields: dict[str, Any]
+    ) -> None:
+        """Write device settings, keeping the type each field is stored as."""
+        await self._async_write(
+            device,
+            f"set {', '.join(fields)}",
+            self.rointe_api.write_settings,
+            {field: _as_stored(device, field, value) for field, value in fields.items()},
+        )
+
+    async def _async_end_boost(self, device: RointeDevice) -> None:
+        """End a running boost, as any other setting does in the Rointe app."""
+        if device.timer_mode:
+            await self.async_cancel_boost(device)
+
+    async def _async_write(
+        self,
+        device: RointeDevice,
+        action: str,
+        write: Callable[..., ApiResponse],
+        *args: Any,
+    ) -> None:
+        """Run a write and apply the fields it stored to the device.
+
+        Raises HomeAssistantError if the write fails.
+        """
         result: ApiResponse = await self.hass.async_add_executor_job(
-            self.rointe_api.cancel_boost, device
+            write, device, *args
         )
         if not result.success:
-            LOGGER.debug("cancel_boost failed: %s", result.error_message)
-            return False
-        device.timer_mode = False
-        return True
+            raise HomeAssistantError(
+                f"Failed to {action} on {device.name}: "
+                f"{result.error_message or 'no response'}"
+            )
+        if result.data:
+            self._apply_change(device, "", result.data, is_merge=True)
 
-    async def _set_device_temp(self, device: RointeDevice, new_temp: float) -> bool:
-        """Set device temperature."""
 
-        result: ApiResponse = await self.hass.async_add_executor_job(
-            self.rointe_api.set_device_temp, device, new_temp
-        )
+def _as_stored(device: RointeDevice, field: str, value: Any) -> Any:
+    """Return a value in the type the device stores the field as.
 
-        if not result.success:
-            LOGGER.debug("_set_device_temp failed: %s", result.error_message)
-
-            # Set the device as unavailable.
-            device.hass_available = False
-
-            return False
-
-        # Update the device internal status
-        device.temp = new_temp
-        device.mode = RointeOperationMode.MANUAL.value
-        device.power = True
-
-        if new_temp == device.comfort_temp:
-            device.preset = RointePreset.COMFORT
-        elif new_temp == device.eco_temp:
-            device.preset = RointePreset.ECO
-        elif new_temp == device.ice_temp:
-            device.preset = RointePreset.ICE
-        else:
-            device.preset = RointePreset.NONE
-
-        return True
-
-    async def _set_device_mode(self, device: RointeDevice, hvac_mode) -> bool:
-        """Set the device hvac mode."""
-        # Convert HVACMode enum to string if needed
-        hvac_mode_str = hvac_mode.value if hasattr(hvac_mode, 'value') else str(hvac_mode)
-
-        result = await self.hass.async_add_executor_job(
-            self.rointe_api.set_device_mode, device, hvac_mode_str
-        )
-
-        if not result.success:
-            LOGGER.debug("_set_device_mode failed: %s", result.error_message)
-            # Set the device as unavailable.
-            device.hass_available = False
-            return False
-
-        # Update the device's internal status
-        if hvac_mode == HVACMode.OFF:
-            if device.mode == RointeOperationMode.MANUAL:
-                device.temp = RADIATOR_DEFAULT_TEMPERATURE
-
-            device.power = False
-            device.preset = HVACMode.OFF
-
-        elif hvac_mode == HVACMode.HEAT:
-            device.temp = device.comfort_temp
-            device.power = True
-            device.mode = RointeOperationMode.MANUAL.value
-            device.preset = RointePreset.NONE
-
-        elif hvac_mode == RointeOperationMode.MANUAL:
-            current_mode: ScheduleMode = device.get_current_schedule_mode()
-
-            # Set the appropriate temperature and preset according to the schedule.
-            if current_mode == ScheduleMode.COMFORT:
-                device.temp = device.comfort_temp
-                device.preset = RointePreset.COMFORT
-            elif current_mode == ScheduleMode.ECO:
-                device.temp = device.eco_temp
-                device.preset = RointePreset.ECO
-            elif device.ice_mode:
-                device.temp = device.ice_temp
-                device.preset = RointePreset.ICE
-            else:
-                device.temp = RADIATOR_DEFAULT_TEMPERATURE
-
-            device.power = True
-            device.mode = RointeOperationMode.MANUAL.value
-
-        return True
-
-    async def _set_device_preset(self, device: RointeDevice, preset: str) -> bool:
-        """Set device preset mode."""
-
-        result = await self.hass.async_add_executor_job(
-            self.rointe_api.set_device_preset, device, preset
-        )
-
-        if not result.success:
-            LOGGER.debug("_set_device_preset failed: %s", result.error_message)
-
-            # Set the device as unavailable.
-            device.hass_available = False
-            return False
-
-        # Update the device internal status
-        if preset == PRESET_COMFORT:
-            device.power = True
-            device.temp = device.comfort_temp
-            device.mode = RointeOperationMode.MANUAL.value
-            device.preset = RointePreset.COMFORT
-        elif preset == PRESET_ECO:
-            device.power = True
-            device.temp = device.eco_temp
-            device.mode = RointeOperationMode.MANUAL.value
-            device.preset = RointePreset.ECO
-        elif preset == PRESET_ROINTE_ICE:
-            device.power = True
-            device.temp = device.ice_temp
-            device.mode = RointeOperationMode.MANUAL.value
-            device.preset = RointePreset.ICE
-
-        return True
+    Some firmware stores flags and whole-degree limits as integers.
+    """
+    current = device.raw_data.get(field)
+    if (
+        isinstance(current, int)
+        and not isinstance(current, bool)
+        and value == int(value)
+    ):
+        return int(value)
+    return value

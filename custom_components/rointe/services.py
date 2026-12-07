@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 import voluptuous as vol
 
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -95,12 +94,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 temperature,
             )
 
-            if not await coordinator.device_manager.async_start_boost(
+            await coordinator.device_manager.async_start_boost(
                 device, duration, temperature
-            ):
-                raise HomeAssistantError(f"Failed to start boost for {device.name}")
-
-            await coordinator.async_request_refresh()
+            )
 
     async def async_deactivate_boost(call: ServiceCall) -> None:
         """Deactivate boost mode."""
@@ -109,27 +105,18 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         for coordinator, device in _resolve_targets(hass, entity_ids):
             _LOGGER.info("Deactivating boost for %s", device.name)
 
-            if not await coordinator.device_manager.async_cancel_boost(device):
-                raise HomeAssistantError(f"Failed to stop boost for {device.name}")
-
-            await coordinator.async_request_refresh()
+            await coordinator.device_manager.async_cancel_boost(device)
 
     async def async_set_schedule(call: ServiceCall) -> None:
         """Set the schedule."""
         entity_ids = call.data[ATTR_ENTITY_ID]
-        schedule = call.data[ATTR_SCHEDULE]
+        schedule = _validated_schedule(call.data[ATTR_SCHEDULE])
 
         for coordinator, device in _resolve_targets(hass, entity_ids):
             _LOGGER.info("Setting schedule for %s", device.name)
-
-            await hass.async_add_executor_job(
-                _set_schedule,
-                coordinator.rointe_api,
-                device,
-                schedule,
+            await coordinator.device_manager.async_write_settings(
+                device, {"schedule": schedule}
             )
-
-            await coordinator.async_request_refresh()
 
     hass.services.async_register(
         DOMAIN,
@@ -153,21 +140,20 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     )
 
 
-def _set_schedule(api, device, schedule: dict) -> None:
-    """Set the schedule via API."""
-    device_key = api._get_nexa_device_key(device)
+def _validated_schedule(schedule: dict) -> dict[str, str]:
+    """Return the schedule with day keys as strings and levels upper case.
 
-    # Validate schedule format
-    validated_schedule = {}
+    Each day is 24 hourly levels: C (comfort), E (eco) or O (frost protection).
+    """
+    validated: dict[str, str] = {}
     for day, hours in schedule.items():
-        day_num = str(day)
         if not isinstance(hours, str) or len(hours) != 24:
-            raise ValueError(f"Schedule for day {day} must be a 24-character string")
-        # Validate characters
-        for char in hours.upper():
-            if char not in ("C", "E", "O"):
-                raise ValueError(f"Invalid schedule character: {char}")
-        validated_schedule[day_num] = hours.upper()
-
-    if api.use_nexa_ws:
-        api._write_via_websocket(device_key, {"schedule": validated_schedule})
+            raise ServiceValidationError(
+                f"Schedule for day {day} must be a 24-character string"
+            )
+        if invalid := set(hours.upper()) - {"C", "E", "O"}:
+            raise ServiceValidationError(
+                f"Invalid schedule characters for day {day}: {''.join(sorted(invalid))}"
+            )
+        validated[str(day)] = hours.upper()
+    return validated

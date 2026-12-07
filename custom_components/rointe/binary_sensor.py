@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -17,26 +17,17 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import RointeDataUpdateCoordinator
-from .rointe_entity import RointeRadiatorEntity
+from .entity import RointeEntity, RointeEntityDescription, async_add_described_entities
 from .rointesdk.device import RointeDevice
 
 
-@dataclass
-class RointeBinarySensorRequiredKeysMixin:
-    """Mixin for required keys."""
-
-    value_fn: Callable[[RointeDevice], bool]
-
-
-@dataclass
+@dataclass(frozen=True, kw_only=True)
 class RointeBinarySensorEntityDescription(
-    BinarySensorEntityDescription, RointeBinarySensorRequiredKeysMixin
+    RointeEntityDescription, BinarySensorEntityDescription
 ):
     """Describes a Rointe binary sensor entity."""
 
-    available_fn: Callable[[RointeDevice], bool] = lambda _: True
-    # Whether to create the entity at all; defaults to available_fn.
-    supported_fn: Callable[[RointeDevice], bool] | None = None
+    value_fn: Callable[[RointeDevice], bool | None]
 
 
 BINARY_SENSOR_DESCRIPTIONS: tuple[RointeBinarySensorEntityDescription, ...] = (
@@ -62,7 +53,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[RointeBinarySensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         value_fn=lambda device: device.heating,
-        supported_fn=lambda device: device.reports_heating,
+        supported_fn=lambda device: device.profile.reports_heating,
     ),
     RointeBinarySensorEntityDescription(
         key="connected",
@@ -92,21 +83,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[RointeBinarySensorEntityDescription, ...] = (
         name="Pilot Wire Mode",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda device: device.pilot_mode,
-        available_fn=lambda device: device.raw_data.get("pilot_mode") is not None,
-    ),
-    RointeBinarySensorEntityDescription(
-        key="charging",
-        name="Charging",
-        device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
-        value_fn=lambda device: device.charging,
-        available_fn=lambda device: device.type == "storage_heater",
-    ),
-    RointeBinarySensorEntityDescription(
-        key="legionella",
-        name="Legionella Protection Running",
-        device_class=BinarySensorDeviceClass.RUNNING,
-        value_fn=lambda device: device.legionella_status,
-        available_fn=lambda device: device.type == "water_heater",
+        supported_fn=lambda device: device.raw_data.get("pilot_mode") is not None,
     ),
 )
 
@@ -118,48 +95,17 @@ async def async_setup_entry(
 ) -> None:
     """Set up Rointe binary sensors from a config entry."""
     coordinator: RointeDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-
-    entities: list[RointeBinarySensor] = []
-    for device_id, device in coordinator.devices.items():
-        for description in BINARY_SENSOR_DESCRIPTIONS:
-            if (description.supported_fn or description.available_fn)(device):
-                entities.append(
-                    RointeBinarySensor(device, coordinator, description)
-                )
-
-    async_add_entities(entities)
+    async_add_described_entities(
+        coordinator, async_add_entities, RointeBinarySensor, BINARY_SENSOR_DESCRIPTIONS
+    )
 
 
-class RointeBinarySensor(RointeRadiatorEntity, BinarySensorEntity):
+class RointeBinarySensor(RointeEntity, BinarySensorEntity):
     """Representation of a Rointe binary sensor."""
 
     entity_description: RointeBinarySensorEntityDescription
 
-    def __init__(
-        self,
-        device: RointeDevice,
-        coordinator: RointeDataUpdateCoordinator,
-        description: RointeBinarySensorEntityDescription,
-    ) -> None:
-        """Initialize the binary sensor."""
-        super().__init__(coordinator, device, unique_id=device.id)
-        self.entity_description = description
-        self._attr_unique_id = f"{device.id}_{description.key}"
-
     @property
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
-        if self._radiator is None:
-            return None
-        return self.entity_description.value_fn(self._radiator)
-
-    @property
-    def available(self) -> bool:
-        """Return True if entity is available."""
-        if self._radiator is None:
-            return False
-        return (
-            super().available
-            and self._radiator.hass_available
-            and self.entity_description.available_fn(self._radiator)
-        )
+        return self.entity_description.value_fn(self.device)

@@ -7,7 +7,7 @@ from typing import Dict, Optional
 
 from packaging import version
 
-from .model import RointeProduct
+from .model import PRODUCTS, DeviceProfile
 
 DEFAULT_TIME_ZONE: dt.tzinfo = dt.timezone.utc
 
@@ -39,7 +39,7 @@ def find_max_fw_version(data: Dict, device_class: str, product_version: str) -> 
     return None
 
 
-def build_update_map(firmware_data: dict) -> dict[RointeProduct, Optional[dict[str, str]]]:
+def build_update_map(firmware_data: dict) -> dict[DeviceProfile, Optional[dict[str, str]]]:
     """
     Builds an update map for each device.
 
@@ -48,15 +48,15 @@ def build_update_map(firmware_data: dict) -> dict[RointeProduct, Optional[dict[s
     Where [target_version] is the next version the product can be updated to.
     and [existing_verion] is the product's current version.
     """
-    fw_map: dict[RointeProduct, Optional[dict[str, str]]] = {}
+    fw_map: dict[DeviceProfile, Optional[dict[str, str]]] = {}
 
-    for entry in RointeProduct:
+    for entry in PRODUCTS:
         fw_map[entry] = build_product_fw_map(entry, firmware_data)
 
     return fw_map
 
 
-def build_product_fw_map(product: RointeProduct, firmware_data: dict) -> Optional[dict[str, str]]:
+def build_product_fw_map(product: DeviceProfile, firmware_data: dict) -> Optional[dict[str, str]]:
     """Builds the upgrade map for a specific product."""
 
     if product.device_type not in firmware_data:
@@ -79,14 +79,3 @@ def build_product_fw_map(product: RointeProduct, firmware_data: dict) -> Optiona
 
     return upgrade_map
 
-
-def get_product_by_type_version(
-    product_type: str, product_version: str
-) -> RointeProduct | None:
-    """Find the product model by its type and version."""
-
-    for entry in RointeProduct:
-        if entry.device_type == product_type and entry.version == product_version:
-            return entry
-
-    return None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -69,16 +70,17 @@ def _device_diagnostics(device: RointeDevice) -> dict[str, Any]:
         }
         if energy
         else None,
+        "profile": asdict(device.profile),
         "decoded": {
             "power": device.power,
             "mode": device.mode,
-            "preset": device.preset,
+            "status": device.status,
             "status_warming": device.status_warming,
             "heating": device.heating,
-            "heating_demand": device.heating_demand,
+            "level": device.level.value if device.level else None,
             "active_schedule_slot": device.get_current_schedule_mode().value,
-            "active_mode": device.get_active_mode().value,
-            "effective_target_temperature": device.get_effective_target_temperature(),
+            "target_temperature": device.target_temperature,
+            "room_temperature": device.room_temperature,
         },
     }
 

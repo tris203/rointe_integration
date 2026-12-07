@@ -79,8 +79,12 @@ class FakeSocket:
     def __init__(self, on_set) -> None:
         self.callbacks: dict[str, Any] = {}
         self._on_set = on_set
+        # Set to drop every write, as an unreachable cloud does.
+        self.unreachable = False
 
     def request(self, action: str, body: dict[str, Any]) -> dict[str, Any] | None:
+        if self.unreachable:
+            return None
         if action == "p":
             self._on_set(body["p"], body["d"])
             return {"s": "ok"}
@@ -102,25 +106,13 @@ class FakeNexaCloud:
 
     def __init__(self) -> None:
         self.devices: dict[str, dict[str, Any]] = {}
-        zones: dict[str, list[dict[str, Any]]] = {}
-        for serial, (fixture, zone) in DEVICES.items():
-            payload = load_payload(fixture)
-            self.devices[serial] = payload
-            zones.setdefault(zone, []).append(
-                {
-                    "id": device_id(serial),
-                    "name": payload["data"]["name"],
-                    "serialNumber": serial,
-                }
-            )
-        self.installation = {
+        self.installation: dict[str, Any] = {
             "id": INSTALLATION_ID,
             "name": "Home",
-            "zones": [
-                {"id": f"zone-{name.lower()}", "name": name, "devices": devices}
-                for name, devices in zones.items()
-            ],
+            "zones": [],
         }
+        for serial, (fixture, zone) in DEVICES.items():
+            self.add_device(serial, fixture, zone)
         # Month-to-date statistics. Bathroom holds a towel rail (type 2) and an
         # underfloor thermostat (type 4); the type totals separate them.
         self.statistics: dict[str, Any] = {
@@ -142,6 +134,22 @@ class FakeNexaCloud:
         self.writes: list[tuple[str, dict[str, Any]]] = []
         self._pending: dict[str, dict[str, Any]] = {}
         self.socket = FakeSocket(self._set)
+
+    def add_device(self, serial: str, fixture: str, zone: str) -> None:
+        """Install a device from a payload fixture in a zone."""
+        payload = load_payload(fixture)
+        self.devices[serial] = payload
+        zones = self.installation["zones"]
+        zone_id = f"zone-{zone.lower()}"
+        if not any(z["id"] == zone_id for z in zones):
+            zones.append({"id": zone_id, "name": zone, "devices": []})
+        next(z for z in zones if z["id"] == zone_id)["devices"].append(
+            {
+                "id": device_id(serial),
+                "name": payload["data"]["name"],
+                "serialNumber": serial,
+            }
+        )
 
     def data(self, serial: str) -> dict[str, Any]:
         """Return the stored data block of a device."""
@@ -165,7 +173,7 @@ class FakeNexaCloud:
         )
 
     def authenticated_get(self, url: str, *args, **kwargs):
-        if url == rointe_api.NEXA_INSTALLATIONS_URL:
+        if url == rointe_api.NEXA_INSTALLATIONS_URL and self.installation is not None:
             return FakeResponse({"data": [copy.deepcopy(self.installation)]}), None
         return FakeResponse({"message": "Not Found"}, 418), None
 

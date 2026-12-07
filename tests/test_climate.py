@@ -127,14 +127,12 @@ async def test_boost_runs_the_timer_and_other_settings_end_it(hass, integration,
     key, body = cloud.writes[-2]
     assert body.pop("timer_time") == pytest.approx(time.time(), abs=5)
     assert (key, body) == (TOWEL_V2, {"timer_mode": False})
-    assert climate(hass, TOWEL_V2).attributes["preset_mode"] != "boost"
+    assert climate(hass, TOWEL_V2).attributes["preset_mode"] == "eco"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Nexa manual writes report status 'none', so the preset is lost on refresh",
-)
 async def test_manual_preset_survives_a_refresh(hass, integration, cloud):
+    # Nexa reports status "none" for manual setpoints; the level is matched
+    # from the setpoint.
     await _call(hass, "set_preset_mode", RADIATOR_V2, preset_mode="eco")
     await hass.data["rointe"][integration.entry_id].async_refresh()
     await hass.async_block_till_done()

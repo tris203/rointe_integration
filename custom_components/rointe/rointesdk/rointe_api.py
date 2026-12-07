@@ -958,12 +958,9 @@ class RointeAPI:
                 LOGGER.debug("Nexa set hvac heat: %s -> %s", device_key, body)
                 return self._write_via_websocket(device_key, body)
             if hvac_mode == "auto":
-                # Set to auto mode (mode=1) - don't send temp, let radiator follow its schedule
-                body = {
-                    "mode": 1,
-                    "power": 2,
-                    "status": "none",
-                }
+                # Like the app, write only the mode: the radiator then reports the
+                # status of its own programme, which "none" would overwrite.
+                body = {"mode": 1, "power": 2}
                 LOGGER.debug("Nexa set hvac auto: %s -> %s", device_key, body)
                 return self._write_via_websocket(device_key, body)
             return ApiResponse(False, None, f"Invalid HVAC Mode {hvac_mode}.")

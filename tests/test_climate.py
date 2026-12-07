@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from freezegun import freeze_time
+from homeassistant.exceptions import ServiceValidationError
 import pytest
 
 from .conftest import async_setup_integration
@@ -91,6 +92,27 @@ async def test_set_temperature_switches_to_manual(hass, integration, cloud):
     entity = climate(hass, RADIATOR_V2)
     assert entity.state == "heat"
     assert entity.attributes["temperature"] == 21.5
+
+
+async def test_set_temperature_with_heat_mode(hass, integration, cloud):
+    await _call(hass, "set_temperature", RADIATOR_V2, temperature=21, hvac_mode="heat")
+    assert cloud.writes[-1] == (
+        RADIATOR_V2,
+        {"temp": 21.0, "mode": 0, "power": 2, "status": "none"},
+    )
+
+
+@pytest.mark.parametrize("hvac_mode", ["off", "auto"])
+async def test_set_temperature_rejects_modes_without_a_setpoint(
+    hass, integration, cloud, hvac_mode
+):
+    writes = len(cloud.writes)
+    with pytest.raises(ServiceValidationError):
+        await _call(
+            hass, "set_temperature", RADIATOR_V2, temperature=21, hvac_mode=hvac_mode
+        )
+    assert len(cloud.writes) == writes
+    assert climate(hass, RADIATOR_V2).state == "auto"
 
 
 async def test_auto_writes_only_the_mode(hass, integration, cloud):

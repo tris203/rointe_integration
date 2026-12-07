@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     PRESET_BOOST,
     ClimateEntity,
     ClimateEntityFeature,
@@ -12,8 +13,9 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
@@ -124,8 +126,13 @@ class RointeHaClimate(RointeEntity, ClimateEntity):
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Hold a temperature in manual mode."""
+        if kwargs.get(ATTR_HVAC_MODE, HVACMode.HEAT) != HVACMode.HEAT:
+            # Off ignores the setpoint and the schedule sets its own.
+            raise ServiceValidationError(
+                "A Rointe device holds a temperature only in heat mode"
+            )
         await self.device_manager.async_set_temperature(
-            self.device, kwargs["temperature"]
+            self.device, kwargs[ATTR_TEMPERATURE]
         )
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
